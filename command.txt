@@ -12,3 +12,6 @@
 
 # Run continuously every 5 minutes
 .\Scripts\career-tracker.exe watch
+
+
+python -m pip install .

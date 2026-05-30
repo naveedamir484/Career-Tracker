@@ -260,8 +260,35 @@ def do_run(hours):
     yield "Done", "\n".join(lines)
 
 
+# ════════════════════════════════════════════════════════════════════════════
+# HTML TABLE HELPER (replaces gr.Dataframe to avoid Svelte freeze bug)
+# ════════════════════════════════════════════════════════════════════════════
 
+import html as _html
 
+def _build_html_table(headers: list[str], rows: list[list[str]]) -> str:
+    """Build a styled HTML table string from headers and rows."""
+    if not rows or (len(rows) == 1 and all(c == "" for c in rows[0])):
+        return "<p style='color:#94a3b8; padding:12px;'>No data to display.</p>"
+
+    lines = [
+        '<div style="max-height:420px; overflow:auto; border:1px solid #334155; border-radius:8px;">',
+        '<table style="width:100%; border-collapse:collapse; font-size:13px;">',
+        '<thead><tr>',
+    ]
+    for h in headers:
+        lines.append(f'<th style="position:sticky;top:0;background:#1e293b;color:#e2e8f0;padding:8px 10px;text-align:left;border-bottom:2px solid #475569;white-space:nowrap;">{_html.escape(str(h))}</th>')
+    lines.append('</tr></thead><tbody>')
+
+    for i, row in enumerate(rows):
+        bg = "#0f172a" if i % 2 == 0 else "#1e293b"
+        lines.append(f'<tr style="background:{bg};">')
+        for cell in row:
+            lines.append(f'<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{_html.escape(str(cell))}</td>')
+        lines.append('</tr>')
+
+    lines.append('</tbody></table></div>')
+    return "\n".join(lines)
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -269,7 +296,7 @@ def do_run(hours):
 # ════════════════════════════════════════════════════════════════════════════
 
 def load_approvals():
-    """Load pending approvals as a table."""
+    """Load pending approvals and return (html_str, status_msg)."""
     try:
         db = _get_db()
         rows = db.execute(
@@ -277,9 +304,9 @@ def load_approvals():
             "WHERE status='PENDING_APPROVAL' ORDER BY created_at ASC"
         )
         if not rows:
-            return [], "No pending approvals."
+            return "<p style='color:#94a3b8;padding:12px;'>No pending approvals.</p>", "No pending approvals."
 
-        table = []
+        table_rows = []
         for r in rows:
             payload = r.get("payload", "{}")
             try:
@@ -292,95 +319,36 @@ def load_approvals():
             subject = draft.get("subject", p.get("classification", {}).get("category", "—"))
             body_preview = draft.get("body", "")[:80] + "..." if draft.get("body") else "—"
 
-            table.append([
+            table_rows.append([
                 r["id"][:8] + "...",
                 r["action_type"],
                 to,
                 subject,
                 body_preview,
                 r["created_at"][:16].replace("T", " "),
-                r["id"],   # hidden full ID
             ])
 
-        return table, f"{len(table)} pending approval(s)"
+        html = _build_html_table(["ID", "Type", "To", "Subject", "Preview", "Created"], table_rows)
+        return html, f"{len(table_rows)} pending approval(s)"
     except Exception as e:
-        return [], f"Error: {e}"
+        return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
 
 
-def approve_action(approval_id_short: str, notes: str, table_data):
-    """Approve an action by matching its short ID prefix."""
-    return _review_action(approval_id_short, "APPROVED", notes, table_data)
-
-def reject_action(approval_id_short: str, notes: str, table_data):
-    """Reject an action by matching its short ID prefix."""
-    return _review_action(approval_id_short, "REJECTED", notes, table_data)
-
-def _review_action(short_id: str, decision: str, notes: str, table_data):
-    """Find full ID from short prefix and update approval status."""
+def load_approval_detail_by_id(short_id: str):
+    """Show full draft body by short approval ID."""
     if not short_id or not short_id.strip():
-        return load_approvals()[0], "Please enter an Approval ID first."
+        return "*Enter an Approval ID above to see the full draft.*"
 
     short_id = short_id.strip().rstrip("...")
     try:
         db = _get_db()
-        # Find the full ID
         rows = db.execute(
-            "SELECT id, action_type, payload FROM approval_queue WHERE id LIKE ?",
+            "SELECT id, payload FROM approval_queue WHERE id LIKE ?",
             (f"{short_id}%",)
         )
         if not rows:
-            return load_approvals()[0], f"No approval found with ID starting with '{short_id}'"
-
+            return f"No approval found with ID starting with '{short_id}'."
         full_id = rows[0]["id"]
-        now = datetime.utcnow().isoformat()
-        db.execute_write(
-            "UPDATE approval_queue SET status=?, reviewer_notes=?, reviewed_at=? WHERE id=?",
-            (decision, notes or None, now, full_id)
-        )
-
-        # Log audit event
-        _get_event_repo().log(
-            event_type=f"approval_{decision.lower()}",
-            entity_type="approval",
-            entity_id=full_id,
-            data={"decision": decision, "notes": notes},
-        )
-
-        msg = f"[{decision}] Approval {full_id[:8]}... reviewed."
-
-        # If approved send_email, attempt to send
-        if decision == "APPROVED" and rows[0].get("action_type") == "send_email":
-            msg += "\n[INFO] Email approved — run the workflow to send it."
-
-        new_table, _ = load_approvals()
-        return new_table, msg
-
-    except Exception as e:
-        return load_approvals()[0], f"Error: {e}"
-
-
-def load_approval_detail(evt: gr.SelectData, table_data):
-    """Show full draft body when a row is selected."""
-    # table_data may be a pandas DataFrame (Gradio wraps it)
-    import pandas as pd
-    if table_data is None:
-        return ""
-    if isinstance(table_data, pd.DataFrame):
-        if table_data.empty or evt.index[0] >= len(table_data):
-            return ""
-        rows_list = table_data.values.tolist()
-        row = rows_list[evt.index[0]]
-    else:
-        if not table_data or evt.index[0] >= len(table_data):
-            return ""
-        row = table_data[evt.index[0]]
-    full_id = row[-1]  # Last column is the full hidden ID
-
-    try:
-        db = _get_db()
-        rows = db.execute("SELECT payload FROM approval_queue WHERE id=?", (full_id,))
-        if not rows:
-            return "Not found."
         payload = rows[0].get("payload", "{}")
         p = json.loads(payload) if isinstance(payload, str) else payload
         draft = p.get("draft", {}) if isinstance(p, dict) else {}
@@ -406,12 +374,60 @@ def load_approval_detail(evt: gr.SelectData, table_data):
         return f"Error: {e}"
 
 
+def approve_action(approval_id_short: str, notes: str):
+    """Approve an action by matching its short ID prefix."""
+    return _review_action(approval_id_short, "APPROVED", notes)
+
+def reject_action(approval_id_short: str, notes: str):
+    """Reject an action by matching its short ID prefix."""
+    return _review_action(approval_id_short, "REJECTED", notes)
+
+def _review_action(short_id: str, decision: str, notes: str):
+    """Find full ID from short prefix and update approval status."""
+    if not short_id or not short_id.strip():
+        return load_approvals()[0], "Please enter an Approval ID first."
+
+    short_id = short_id.strip().rstrip("...")
+    try:
+        db = _get_db()
+        rows = db.execute(
+            "SELECT id, action_type, payload FROM approval_queue WHERE id LIKE ?",
+            (f"{short_id}%",)
+        )
+        if not rows:
+            return load_approvals()[0], f"No approval found with ID starting with '{short_id}'"
+
+        full_id = rows[0]["id"]
+        now = datetime.utcnow().isoformat()
+        db.execute_write(
+            "UPDATE approval_queue SET status=?, reviewer_notes=?, reviewed_at=? WHERE id=?",
+            (decision, notes or None, now, full_id)
+        )
+
+        _get_event_repo().log(
+            event_type=f"approval_{decision.lower()}",
+            entity_type="approval",
+            entity_id=full_id,
+            data={"decision": decision, "notes": notes},
+        )
+
+        msg = f"[{decision}] Approval {full_id[:8]}... reviewed."
+        if decision == "APPROVED" and rows[0].get("action_type") == "send_email":
+            msg += "\n[INFO] Email approved — run the workflow to send it."
+
+        new_html, _ = load_approvals()
+        return new_html, msg
+
+    except Exception as e:
+        return load_approvals()[0], f"Error: {e}"
+
+
 # ════════════════════════════════════════════════════════════════════════════
 # APPLICATIONS
 # ════════════════════════════════════════════════════════════════════════════
 
 def load_applications(status_filter: str = "ALL", search: str = ""):
-    """Load applications as a table with optional filtering."""
+    """Load applications and return (html_str, status_msg)."""
     try:
         db = _get_db()
 
@@ -433,9 +449,9 @@ def load_applications(status_filter: str = "ALL", search: str = ""):
         sql += " ORDER BY updated_at DESC LIMIT 100"
         rows = db.execute(sql, tuple(params))
 
-        table = []
+        table_rows = []
         for r in rows:
-            table.append([
+            table_rows.append([
                 r.get("company", "—"),
                 r.get("role", "—"),
                 r.get("status", "—"),
@@ -443,62 +459,14 @@ def load_applications(status_filter: str = "ALL", search: str = ""):
                 r.get("salary_range", "—"),
                 (r.get("applied_at") or "—")[:10],
                 (r.get("updated_at") or "—")[:10],
-                r.get("id", ""),
+                r.get("id", "")[:8] + "...",
             ])
 
-        return table, f"{len(table)} application(s)"
+        html = _build_html_table(["Company", "Role", "Status", "Location", "Salary", "Applied", "Updated", "ID"], table_rows)
+        return html, f"{len(table_rows)} application(s)"
     except Exception as e:
-        return [], f"Error: {e}"
+        return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
 
-
-def load_app_detail(evt: gr.SelectData, table_data):
-    """Show full application details when a row is selected."""
-    import pandas as pd
-    if table_data is None:
-        return ""
-    if isinstance(table_data, pd.DataFrame):
-        if table_data.empty or evt.index[0] >= len(table_data):
-            return ""
-        rows_list = table_data.values.tolist()
-        row = rows_list[evt.index[0]]
-    else:
-        if not table_data or evt.index[0] >= len(table_data):
-            return ""
-        row = table_data[evt.index[0]]
-    app_id = row[-1]
-
-    try:
-        db = _get_db()
-        rows = db.execute("SELECT * FROM applications WHERE id=?", (app_id,))
-        if not rows:
-            return "Not found."
-        r = rows[0]
-
-        # Get associated events
-        events = _get_event_repo().get_timeline("application", app_id)
-
-        lines = [
-            f"## {r['company']} — {r['role']}",
-            "",
-            f"**Status:** `{r['status']}`",
-            f"**Location:** {r.get('location') or '—'}",
-            f"**Salary:** {r.get('salary_range') or '—'}",
-            f"**URL:** {r.get('url') or '—'}",
-            f"**Applied:** {(r.get('applied_at') or '—')[:10]}",
-            f"**Notes:** {r.get('notes') or '—'}",
-            "",
-            "### Job Description",
-            r.get("job_description") or "—",
-            "",
-            f"### Timeline ({len(events)} events)",
-        ]
-        for e in events[-10:]:
-            ts = str(e.get("created_at", ""))[:16].replace("T", " ")
-            lines.append(f"- `[{ts}]` **{e['event_type']}**")
-
-        return "\n".join(lines)
-    except Exception as e:
-        return f"Error: {e}"
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -506,7 +474,7 @@ def load_app_detail(evt: gr.SelectData, table_data):
 # ════════════════════════════════════════════════════════════════════════════
 
 def load_emails(category_filter: str = "ALL", limit: int = 50):
-    """Load processed emails as a table."""
+    """Load processed emails and return (html_str, status_msg)."""
     try:
         db = _get_db()
 
@@ -521,9 +489,9 @@ def load_emails(category_filter: str = "ALL", limit: int = 50):
                 (limit,)
             )
 
-        table = []
+        table_rows = []
         for r in rows:
-            table.append([
+            table_rows.append([
                 (r.get("date") or "")[:16].replace("T", " "),
                 r.get("sender", "—")[:40],
                 r.get("subject", "—")[:60],
@@ -531,9 +499,10 @@ def load_emails(category_filter: str = "ALL", limit: int = 50):
                 f"{(r.get('classification_confidence') or 0):.0%}",
             ])
 
-        return table, f"{len(table)} email(s)"
+        html = _build_html_table(["Date", "From", "Subject", "Category", "Confidence"], table_rows)
+        return html, f"{len(table_rows)} email(s)"
     except Exception as e:
-        return [], f"Error: {e}"
+        return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -614,11 +583,11 @@ def check_setup():
     db_path = ROOT / "data" / "career_tracker.db"
     chroma_path = ROOT / "data" / "chroma"
 
-    lines.append(f"{'[OK]' if env_path.exists() else '[!!]'} .env file: {'found' if env_path.exists() else 'MISSING — copy .env.example'}")
-    lines.append(f"{'[OK]' if creds_path.exists() else '[!!]'} Gmail credentials: {'found' if creds_path.exists() else 'MISSING — download from Google Cloud Console'}")
-    lines.append(f"{'[OK]' if token_path.exists() else '[ ]'} Gmail token: {'found (authenticated)' if token_path.exists() else 'not yet — will be created on first Run'}")
-    lines.append(f"{'[OK]' if db_path.exists() else '[!!]'} Database: {'found' if db_path.exists() else 'MISSING — click Initialize'}")
-    lines.append(f"{'[OK]' if chroma_path.exists() else '[!!]'} ChromaDB: {'found' if chroma_path.exists() else 'MISSING — click Initialize'}")
+    lines.append(f"{'[OK]' if env_path.exists() else '[!!]'} .env file: {'found' if env_path.exists() else 'MISSING'}")
+    lines.append(f"{'[OK]' if creds_path.exists() else '[!!]'} Gmail credentials: {'found' if creds_path.exists() else 'MISSING'}")
+    lines.append(f"{'[OK]' if token_path.exists() else '[ ]'} Gmail token: {'found (authenticated)' if token_path.exists() else 'not yet'}")
+    lines.append(f"{'[OK]' if db_path.exists() else '[!!]'} Database: {'found' if db_path.exists() else 'MISSING'}")
+    lines.append(f"{'[OK]' if chroma_path.exists() else '[!!]'} ChromaDB: {'found' if chroma_path.exists() else 'MISSING'}")
 
     # Check API key
     api_key = ""
@@ -627,6 +596,15 @@ def check_setup():
             if line.startswith("OPENAI_API_KEY="):
                 api_key = line.split("=", 1)[1].strip()
     lines.append(f"{'[OK]' if api_key and api_key != 'your-api-key-here' else '[!!]'} OpenAI API Key: {'configured' if api_key and api_key != 'your-api-key-here' else 'NOT SET'}")
+
+    # Check user profile
+    try:
+        from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+        profile = UserProfileRepository().get_default()
+        has_name = profile and profile.get("name")
+        lines.append(f"{'[OK]' if has_name else '[!!]'} User profile: {'configured' if has_name else 'NOT SET — go to Settings > My Profile'}")
+    except Exception:
+        lines.append("[!!] User profile: could not check")
 
     return "\n".join(lines)
 
@@ -651,6 +629,313 @@ def initialize_system():
 
 
 # ════════════════════════════════════════════════════════════════════════════
+# USER PROFILE
+# ════════════════════════════════════════════════════════════════════════════
+
+def load_profile():
+    """Load the user profile from the database."""
+    try:
+        from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+        profile = UserProfileRepository().get_default()
+        if not profile:
+            return "", "", "", "", "", "", "", "", "No profile saved yet."
+        return (
+            profile.get("name", "") or "",
+            profile.get("email", "") or "",
+            profile.get("phone", "") or "",
+            profile.get("linkedin_url", "") or "",
+            profile.get("github_url", "") or "",
+            profile.get("portfolio_url", "") or "",
+            ", ".join(profile.get("skills", []) or []),
+            ", ".join(profile.get("target_roles", []) or []),
+            "Profile loaded.",
+        )
+    except Exception as e:
+        return "", "", "", "", "", "", "", "", f"Error: {e}"
+
+
+def save_profile(name, email, phone, linkedin, github, portfolio, skills_str, roles_str):
+    """Save the user profile to the database."""
+    try:
+        from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+        import uuid
+
+        repo = UserProfileRepository()
+        existing = repo.get_default()
+
+        skills = [s.strip() for s in skills_str.split(",") if s.strip()]
+        roles  = [r.strip() for r in roles_str.split(",")  if r.strip()]
+
+        profile_data = {
+            "name":          name.strip(),
+            "email":         email.strip(),
+            "phone":         phone.strip(),
+            "linkedin_url":  linkedin.strip(),
+            "github_url":    github.strip(),
+            "portfolio_url": portfolio.strip(),
+            "skills":        skills,
+            "target_roles":  roles,
+        }
+
+        if existing:
+            repo.update(existing["id"], profile_data)
+            return f"Profile updated for {name}. Drafts will now use your real name and contact info."
+        else:
+            profile_data["id"] = str(uuid.uuid4())
+            repo.create(profile_data)
+            return f"Profile created for {name}. Drafts will now use your real name and contact info."
+
+    except Exception as e:
+        return f"Error saving profile: {e}"
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# AI ASSISTANT CHATBOT
+# ════════════════════════════════════════════════════════════════════════════
+
+CHAT_MEMORY_PATH = ROOT / "data" / "chat_memory.json"
+
+
+def _load_chat_memory() -> dict:
+    """Load persistent key-value memory from disk."""
+    if CHAT_MEMORY_PATH.exists():
+        try:
+            return json.loads(CHAT_MEMORY_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {}
+
+
+def _save_chat_memory(new_facts: dict) -> None:
+    """Merge new facts into persistent memory and write to disk."""
+    existing = _load_chat_memory()
+    existing.update({k: v for k, v in new_facts.items() if v})
+    CHAT_MEMORY_PATH.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def _bot_approve(short_id: str | None) -> str:
+    """Approve a pending approval (by ID prefix or first pending)."""
+    try:
+        db = _get_db()
+        if short_id:
+            rows = db.execute(
+                "SELECT id FROM approval_queue WHERE id LIKE ? AND status='PENDING_APPROVAL'",
+                (f"{short_id.strip()}%",)
+            )
+        else:
+            rows = db.execute(
+                "SELECT id FROM approval_queue WHERE status='PENDING_APPROVAL' ORDER BY created_at ASC LIMIT 1"
+            )
+        if not rows:
+            return "No matching pending approval found."
+        full_id = rows[0]["id"]
+        now = datetime.utcnow().isoformat()
+        db.execute_write(
+            "UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?",
+            (now, full_id)
+        )
+        _get_event_repo().log("approval_approved", "approval", full_id, {"via": "chatbot"})
+        return f"Approved draft `{full_id[:8]}...` — it will be sent on next workflow run."
+    except Exception as e:
+        return f"Error approving: {e}"
+
+
+def _bot_reject(short_id: str | None) -> str:
+    """Reject a pending approval (by ID prefix or first pending)."""
+    try:
+        db = _get_db()
+        if short_id:
+            rows = db.execute(
+                "SELECT id FROM approval_queue WHERE id LIKE ? AND status='PENDING_APPROVAL'",
+                (f"{short_id.strip()}%",)
+            )
+        else:
+            rows = db.execute(
+                "SELECT id FROM approval_queue WHERE status='PENDING_APPROVAL' ORDER BY created_at ASC LIMIT 1"
+            )
+        if not rows:
+            return "No matching pending approval found."
+        full_id = rows[0]["id"]
+        now = datetime.utcnow().isoformat()
+        db.execute_write(
+            "UPDATE approval_queue SET status='REJECTED', reviewed_at=? WHERE id=?",
+            (now, full_id)
+        )
+        _get_event_repo().log("approval_rejected", "approval", full_id, {"via": "chatbot"})
+        return f"Rejected draft `{full_id[:8]}...`."
+    except Exception as e:
+        return f"Error rejecting: {e}"
+
+
+def _pending_approvals_summary() -> str:
+    """Return a short summary of pending drafts for the bot context."""
+    try:
+        db = _get_db()
+        rows = db.execute(
+            "SELECT id, action_type, payload, created_at FROM approval_queue "
+            "WHERE status='PENDING_APPROVAL' ORDER BY created_at ASC"
+        )
+        if not rows:
+            return "None"
+        items = []
+        for r in rows:
+            try:
+                p = json.loads(r.get("payload", "{}"))
+            except Exception:
+                p = {}
+            draft = p.get("draft") or {}
+            subject = draft.get("subject") or r["action_type"]
+            to      = draft.get("to", "")
+            items.append(
+                f"  [{r['id'][:8]}]  {subject}" + (f"  ->  {to}" if to else "")
+            )
+        return "\n".join(items)
+    except Exception:
+        return "Unable to load"
+
+
+def chat_handler(message: str, history: list):
+    """
+    Main chatbot handler (Gradio 6.x messages format).
+    history is a list of {role, content} dicts.
+    """
+    if not message or not message.strip():
+        return history, ""
+
+    msg = message.strip()
+
+    # ── Load context ─────────────────────────────────────────────────────────
+    memory   = _load_chat_memory()
+    pending  = _pending_approvals_summary()
+
+    try:
+        profile_raw = load_profile()   # returns tuple
+        profile_str = (
+            f"Name: {profile_raw[0]}\n"
+            f"Email: {profile_raw[1]}\n"
+            f"Phone: {profile_raw[2]}\n"
+            f"LinkedIn: {profile_raw[3]}\n"
+            f"Skills: {profile_raw[6]}\n"
+            f"Target Roles: {profile_raw[7]}"
+        )
+    except Exception:
+        profile_str = "Not set"
+
+    memory_str = "\n".join(f"  {k}: {v}" for k, v in memory.items()) or "  (empty)"
+
+    system_prompt = f"""\
+You are the AI assistant for Career Tracker — a personal job application manager.
+
+You can:
+1. APPROVE or REJECT email drafts — respond with [APPROVE] or [APPROVE: id] / [REJECT] or [REJECT: id]
+2. REMEMBER facts the user tells you permanently — respond with [SAVE: {{"key": "value"}}]
+   Use this for: name, phone, linkedin, github, skills, preferences, salary expectations, etc.
+3. Answer questions about the workflow, applications, and emails
+4. Give job-search advice
+
+PENDING DRAFTS AWAITING APPROVAL:
+{pending}
+
+USER PROFILE (from DB):
+{profile_str}
+
+PERMANENT MEMORY (learned from past conversations):
+{memory_str}
+
+RULES:
+- "yes" / "approve" / "looks good" / "send it" → [APPROVE] the first pending draft
+- "no" / "reject" / "don't send" → [REJECT] the first pending draft
+- "approve abc1234" → [APPROVE: abc1234]
+- When user tells you their name, LinkedIn, phone etc. → [SAVE: {{"name": "..."}}]
+- Commands [APPROVE], [REJECT], [SAVE] are invisible to the user — they are executed silently
+- Keep replies concise and friendly
+- If no drafts are pending, say so
+"""
+
+    # Build messages for LLM — history is [{role, content}, ...]
+    llm_msgs = [{"role": "system", "content": system_prompt}]
+    for h in (history or [])[-16:]:   # last 8 exchanges = 16 messages
+        if isinstance(h, dict) and h.get("role") in ("user", "assistant"):
+            llm_msgs.append({"role": h["role"], "content": h.get("content", "")})
+    llm_msgs.append({"role": "user", "content": msg})
+
+    try:
+        from career_tracker.config import get_settings
+        from openai import OpenAI
+        settings = get_settings()
+        client   = OpenAI(
+            api_key  = settings.openai_api_key,
+            base_url = settings.openai_api_base or "https://api.openai.com/v1",
+        )
+        resp  = client.chat.completions.create(
+            model       = settings.llm_model or "gpt-4o-mini",
+            messages    = llm_msgs,
+            max_tokens  = 600,
+            temperature = 0.4,
+        )
+        raw_reply = resp.choices[0].message.content or ""
+
+    except Exception as e:
+        raw_reply = f"(LLM error: {str(e)[:120]})"
+
+    # ── Parse and execute commands ────────────────────────────────────────────
+    import re
+    action_msgs = []
+
+    # APPROVE commands
+    for m in re.finditer(r'\[APPROVE(?::\s*([a-f0-9\-]+))?\]', raw_reply, re.IGNORECASE):
+        result = _bot_approve(m.group(1))
+        action_msgs.append(f"\u2705 {result}")
+
+    # REJECT commands
+    for m in re.finditer(r'\[REJECT(?::\s*([a-f0-9\-]+))?\]', raw_reply, re.IGNORECASE):
+        result = _bot_reject(m.group(1))
+        action_msgs.append(f"\u274c {result}")
+
+    # SAVE memory commands
+    for m in re.finditer(r'\[SAVE:\s*(\{.*?\})\]', raw_reply, re.DOTALL):
+        try:
+            facts = json.loads(m.group(1))
+            _save_chat_memory(facts)
+            profile_fields = {
+                k: v for k, v in facts.items()
+                if k in {"name","email","phone","linkedin_url","github_url","portfolio_url"}
+            }
+            if profile_fields:
+                try:
+                    import uuid
+                    from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+                    repo     = UserProfileRepository()
+                    existing = repo.get_default()
+                    if existing:
+                        repo.update(existing["id"], profile_fields)
+                    else:
+                        profile_fields["id"] = str(uuid.uuid4())
+                        repo.create(profile_fields)
+                except Exception:
+                    pass
+            action_msgs.append(f"\U0001f4be Remembered: {', '.join(facts.keys())}")
+        except Exception:
+            pass
+
+    # Strip command tags from display
+    clean = re.sub(
+        r'\[(APPROVE|REJECT|SAVE)(?::[^\]]+)?\]', '', raw_reply, flags=re.IGNORECASE | re.DOTALL
+    ).strip()
+
+    if action_msgs:
+        clean = clean + ("\n\n" if clean else "") + "\n".join(action_msgs)
+
+    # Gradio 6.x messages format
+    new_history = list(history or []) + [
+        {"role": "user",      "content": msg},
+        {"role": "assistant", "content": clean},
+    ]
+    return new_history, ""
+
+
+
+# ════════════════════════════════════════════════════════════════════════════
 # BUILD THE UI
 # ════════════════════════════════════════════════════════════════════════════
 
@@ -660,216 +945,306 @@ EMAIL_CATEGORIES = ["ALL", "APPLY_JOB", "REPLY_RECRUITER", "INTERVIEW", "REJECTI
 CSS = """
 body { font-family: 'Segoe UI', sans-serif; }
 .stat-box { background: #1e293b; border-radius: 12px; padding: 20px; color: white; }
-#run-btn { background: #6366f1 !important; color: white !important; font-weight: bold; }
+#run-btn     { background: #6366f1 !important; color: white !important; font-weight: bold; }
 #approve-btn { background: #22c55e !important; color: white !important; }
 #reject-btn  { background: #ef4444 !important; color: white !important; }
 #init-btn    { background: #f59e0b !important; color: white !important; }
 #save-btn    { background: #3b82f6 !important; color: white !important; }
 .tab-nav button { font-size: 15px !important; font-weight: 600 !important; }
+/* Chat panel */
+#chat-panel { border-left: 2px solid #334155; padding-left: 12px; }
+#chat-col .label-wrap { display: none; }
+#chat-send  { background: #6366f1 !important; color: white !important; }
 """
+
 
 with gr.Blocks(title="Career Tracker") as app:
 
     gr.Markdown("# Career Tracker\n*Local-first AI Job Application Assistant*")
-
     with gr.Tabs():
 
-        # ── DASHBOARD ────────────────────────────────────────────────────
-        with gr.Tab("Dashboard"):
-            with gr.Row():
-                stats_md   = gr.Markdown("Loading...")
-                activity_md = gr.Markdown("Loading...")
+            # ── DASHBOARD ────────────────────────────────────────────────────
+            with gr.Tab("Dashboard"):
+                with gr.Row():
+                    stats_md   = gr.Markdown("Loading...")
+                    activity_md = gr.Markdown("Loading...")
 
-            refresh_dash_btn = gr.Button("Refresh Dashboard", variant="secondary")
+                refresh_dash_btn = gr.Button("Refresh Dashboard", variant="secondary")
 
-            def refresh_dashboard():
-                s, a = load_dashboard()
-                return s, f"### Recent Activity\n\n```\n{a}\n```"
+                def refresh_dashboard():
+                    s, a = load_dashboard()
+                    return s, f"### Recent Activity\n\n```\n{a}\n```"
 
-            refresh_dash_btn.click(refresh_dashboard, outputs=[stats_md, activity_md])
-            app.load(refresh_dashboard, outputs=[stats_md, activity_md])
+                refresh_dash_btn.click(refresh_dashboard, outputs=[stats_md, activity_md])
+                app.load(refresh_dashboard, outputs=[stats_md, activity_md])
 
-        # ── RUN WORKFLOW ─────────────────────────────────────────────────
-        with gr.Tab("Run Workflow"):
-            gr.Markdown("""
-### Process your Gmail inbox
+            # ── RUN WORKFLOW ─────────────────────────────────────────────────
+            with gr.Tab("Run Workflow"):
+                gr.Markdown("""
+    ### Process your Gmail inbox
 
-Scans your inbox for the chosen time window, skips already-processed emails,
-and queues recruitment emails for classification -> draft reply -> your approval.
-Live log updates as each email is processed.
-""")
-            with gr.Row():
-                hours_slider = gr.Slider(
-                    minimum=1, maximum=168, value=24, step=1,
-                    label="Look-back window (hours)", scale=3,
-                    info="Emails from the last N hours will be scanned"
+    Scans your inbox for the chosen time window, skips already-processed emails,
+    and queues recruitment emails for classification -> draft reply -> your approval.
+    Live log updates as each email is processed.
+    """)
+                with gr.Row():
+                    hours_slider = gr.Slider(
+                        minimum=1, maximum=168, value=24, step=1,
+                        label="Look-back window (hours)", scale=3,
+                        info="Emails from the last N hours will be scanned"
+                    )
+                    run_btn = gr.Button("Run Now", variant="primary", elem_id="run-btn", scale=1)
+
+                watch_status = gr.Textbox(label="Status", value="Idle", interactive=False)
+
+                workflow_log = gr.Textbox(
+                    label="Live Log",
+                    lines=28,
+                    max_lines=60,
+                    interactive=False,
+                    placeholder="Click 'Run Now' to start — logs will stream here in real time...",
                 )
-                run_btn = gr.Button("Run Now", variant="primary", elem_id="run-btn", scale=1)
 
-            watch_status = gr.Textbox(label="Status", value="Idle", interactive=False)
-
-            workflow_log = gr.Textbox(
-                label="Live Log",
-                lines=28,
-                max_lines=60,
-                interactive=False,
-                placeholder="Click 'Run Now' to start — logs will stream here in real time...",
-            )
-
-            run_btn.click(do_run, inputs=[hours_slider], outputs=[watch_status, workflow_log])
+                run_btn.click(do_run, inputs=[hours_slider], outputs=[watch_status, workflow_log])
 
 
 
 
-        # ── APPROVALS ────────────────────────────────────────────────────
-        with gr.Tab("Approvals"):
-            gr.Markdown("### Review AI-Generated Drafts\nSelect a row to preview the full draft. No email is sent until you approve it.")
+            # ── APPROVALS ────────────────────────────────────────────────────
+            with gr.Tab("Approvals") as tab_approvals:
+                gr.Markdown("### Review AI-Generated Drafts\nPaste an Approval ID below to preview the full draft. No email is sent until you approve it.")
 
-            approvals_status = gr.Markdown("Loading...")
-            approvals_table  = gr.Dataframe(
-                headers=["ID", "Type", "To", "Subject", "Preview", "Created", "Full ID"],
-                datatype=["str","str","str","str","str","str","str"],
-                interactive=False,
-                wrap=True,
-                column_widths=["10%","12%","18%","20%","25%","10%","0%"],
-            )
-            approval_detail = gr.Markdown("*Click a row to see the full draft.*")
+                approvals_status = gr.Markdown("Loading...")
+                approvals_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
+                approval_detail = gr.Markdown("*Enter an Approval ID above to see the full draft.*")
 
-            with gr.Row():
-                approval_id_input = gr.Textbox(label="Approval ID (paste from table)", placeholder="e.g. abc12345")
-                notes_input       = gr.Textbox(label="Notes (optional)")
+                with gr.Row():
+                    approval_id_input = gr.Textbox(label="Approval ID (paste from table)", placeholder="e.g. abc12345")
+                    notes_input       = gr.Textbox(label="Notes (optional)")
 
-            with gr.Row():
-                approve_btn = gr.Button("Approve & Queue Send", variant="primary", elem_id="approve-btn")
-                reject_btn  = gr.Button("Reject", variant="stop", elem_id="reject-btn")
-                refresh_approvals_btn = gr.Button("Refresh", variant="secondary")
+                with gr.Row():
+                    preview_btn = gr.Button("Preview Draft", variant="secondary")
+                    approve_btn = gr.Button("Approve & Queue Send", variant="primary", elem_id="approve-btn")
+                    reject_btn  = gr.Button("Reject", variant="stop", elem_id="reject-btn")
+                    refresh_approvals_btn = gr.Button("Refresh", variant="secondary")
 
-            action_status = gr.Textbox(label="Result", interactive=False)
+                action_status = gr.Textbox(label="Result", interactive=False)
 
-            def refresh_approvals_fn():
-                table, msg = load_approvals()
-                return table, msg
+                def refresh_approvals_fn():
+                    html, msg = load_approvals()
+                    return html, msg
 
-            refresh_approvals_btn.click(refresh_approvals_fn, outputs=[approvals_table, approvals_status])
-            app.load(refresh_approvals_fn, outputs=[approvals_table, approvals_status])
+                refresh_approvals_btn.click(refresh_approvals_fn, outputs=[approvals_table, approvals_status])
+                tab_approvals.select(refresh_approvals_fn, outputs=[approvals_table, approvals_status])
 
-            approvals_table.select(
-                load_approval_detail,
-                inputs=[approvals_table],
-                outputs=[approval_detail]
-            )
+                preview_btn.click(
+                    load_approval_detail_by_id,
+                    inputs=[approval_id_input],
+                    outputs=[approval_detail]
+                )
 
-            approve_btn.click(
-                approve_action,
-                inputs=[approval_id_input, notes_input, approvals_table],
-                outputs=[approvals_table, action_status]
-            )
-            reject_btn.click(
-                reject_action,
-                inputs=[approval_id_input, notes_input, approvals_table],
-                outputs=[approvals_table, action_status]
-            )
+                approve_btn.click(
+                    approve_action,
+                    inputs=[approval_id_input, notes_input],
+                    outputs=[approvals_table, action_status]
+                )
+                reject_btn.click(
+                    reject_action,
+                    inputs=[approval_id_input, notes_input],
+                    outputs=[approvals_table, action_status]
+                )
 
-        # ── APPLICATIONS ─────────────────────────────────────────────────
-        with gr.Tab("Applications"):
-            gr.Markdown("### All Tracked Job Applications")
+            # ── APPLICATIONS ─────────────────────────────────────────────────
+            with gr.Tab("Applications") as tab_applications:
+                gr.Markdown("### All Tracked Job Applications")
 
-            with gr.Row():
-                status_filter = gr.Dropdown(choices=STATUS_CHOICES, value="ALL", label="Filter by Status", scale=1)
-                search_box    = gr.Textbox(label="Search company / role", scale=3)
-                refresh_apps_btn = gr.Button("Search", scale=1)
+                with gr.Row():
+                    status_filter = gr.Dropdown(choices=STATUS_CHOICES, value="ALL", label="Filter by Status", scale=1)
+                    search_box    = gr.Textbox(label="Search company / role", scale=3)
+                    refresh_apps_btn = gr.Button("Search", scale=1)
 
-            apps_status = gr.Markdown("Loading...")
-            apps_table  = gr.Dataframe(
-                headers=["Company", "Role", "Status", "Location", "Salary", "Applied", "Updated", "ID"],
-                datatype=["str","str","str","str","str","str","str","str"],
-                interactive=False,
-                wrap=True,
-                column_widths=["16%","16%","12%","12%","10%","8%","8%","0%"],
-            )
-            app_detail = gr.Markdown("*Click a row to see full details.*")
+                apps_status = gr.Markdown("Loading...")
+                apps_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Search to load.</p>")
 
-            def refresh_apps(status, search):
-                table, msg = load_applications(status, search)
-                return table, msg
+                def refresh_apps(status, search):
+                    html, msg = load_applications(status, search)
+                    return html, msg
 
-            refresh_apps_btn.click(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
-            status_filter.change(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
-            app.load(lambda: load_applications(), outputs=[apps_table, apps_status])
+                refresh_apps_btn.click(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
+                status_filter.change(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
+                tab_applications.select(lambda: load_applications(), outputs=[apps_table, apps_status])
 
-            apps_table.select(load_app_detail, inputs=[apps_table], outputs=[app_detail])
+            # ── EMAILS ───────────────────────────────────────────────────────
+            with gr.Tab("Emails") as tab_emails:
+                gr.Markdown("### Processed Emails")
 
-        # ── EMAILS ───────────────────────────────────────────────────────
-        with gr.Tab("Emails"):
-            gr.Markdown("### Processed Emails")
+                with gr.Row():
+                    cat_filter  = gr.Dropdown(choices=EMAIL_CATEGORIES, value="ALL", label="Category", scale=1)
+                    email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=2)
+                    refresh_email_btn = gr.Button("Refresh", scale=1)
 
-            with gr.Row():
-                cat_filter  = gr.Dropdown(choices=EMAIL_CATEGORIES, value="ALL", label="Category", scale=1)
-                email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=2)
-                refresh_email_btn = gr.Button("Refresh", scale=1)
+                emails_status = gr.Markdown("Loading...")
+                emails_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
 
-            emails_status = gr.Markdown("Loading...")
-            emails_table  = gr.Dataframe(
-                headers=["Date", "From", "Subject", "Category", "Confidence"],
-                datatype=["str","str","str","str","str"],
-                interactive=False,
-                wrap=True,
-            )
+                def refresh_emails(cat, lim):
+                    html, msg = load_emails(cat, int(lim))
+                    return html, msg
 
-            def refresh_emails(cat, lim):
-                table, msg = load_emails(cat, int(lim))
-                return table, msg
+                refresh_email_btn.click(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
+                cat_filter.change(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
+                tab_emails.select(lambda: load_emails(), outputs=[emails_table, emails_status])
 
-            refresh_email_btn.click(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
-            cat_filter.change(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
-            app.load(lambda: load_emails(), outputs=[emails_table, emails_status])
+            # ── SETTINGS ─────────────────────────────────────────────────────
+            with gr.Tab("Settings"):
+                gr.Markdown("### Application Settings")
 
-        # ── SETTINGS ─────────────────────────────────────────────────────
-        with gr.Tab("Settings"):
-            gr.Markdown("### Configuration")
+                # ── My Profile ───────────────────────────────────────────
+                with gr.Accordion("My Profile (Identity for Draft Emails)", open=True):
+                    gr.Markdown("Fill in your details so the AI always signs drafts with your **real name**, **LinkedIn**, and **contact info** instead of placeholders.")
+                    with gr.Row():
+                        p_name  = gr.Textbox(label="Full Name *",      placeholder="Naveed Amir",            scale=2)
+                        p_email = gr.Textbox(label="Your Email *",     placeholder="you@example.com",        scale=2)
+                        p_phone = gr.Textbox(label="Phone (optional)", placeholder="+92 300 000 0000",       scale=1)
 
-            setup_status = gr.Textbox(label="Setup Checklist", lines=7, interactive=False)
-            check_btn  = gr.Button("Check Setup Status", variant="secondary")
-            init_btn   = gr.Button("Initialize System (first run)", elem_id="init-btn")
-            init_status = gr.Textbox(label="Init Result", interactive=False)
+                    with gr.Row():
+                        p_linkedin  = gr.Textbox(label="LinkedIn URL",      placeholder="https://linkedin.com/in/yourname", scale=2)
+                        p_github    = gr.Textbox(label="GitHub URL",        placeholder="https://github.com/yourname",     scale=2)
+                        p_portfolio = gr.Textbox(label="Portfolio / Website", placeholder="https://yoursite.com",          scale=1)
 
-            gr.Markdown("---")
-            gr.Markdown("### API & Model Settings")
+                    with gr.Row():
+                        p_skills = gr.Textbox(
+                            label="Key Skills (comma-separated)",
+                            placeholder="Python, LangChain, FastAPI, SQL, Docker",
+                            scale=3,
+                        )
+                        p_roles = gr.Textbox(
+                            label="Target Roles (comma-separated)",
+                            placeholder="Backend Engineer, ML Engineer, Data Engineer",
+                            scale=2,
+                        )
 
-            with gr.Row():
-                api_key_field  = gr.Textbox(label="OpenAI API Key", type="password", placeholder="sk-...")
-                api_base_field = gr.Textbox(label="API Base URL", placeholder="https://api.openai.com/v1")
+                    with gr.Row():
+                        save_profile_btn    = gr.Button("Save Profile", variant="primary", elem_id="save-btn", scale=1)
+                        profile_save_status = gr.Textbox(label="Status", interactive=False, scale=4)
 
-            with gr.Row():
-                model_field  = gr.Textbox(label="LLM Model", placeholder="gpt-4o-mini")
-                poll_field   = gr.Textbox(label="Poll Interval (seconds)", placeholder="300")
+                    save_profile_btn.click(
+                        save_profile,
+                        inputs=[p_name, p_email, p_phone, p_linkedin, p_github, p_portfolio, p_skills, p_roles],
+                        outputs=[profile_save_status],
+                    )
+                    app.load(
+                        load_profile,
+                        outputs=[p_name, p_email, p_phone, p_linkedin, p_github, p_portfolio, p_skills, p_roles, profile_save_status],
+                    )
 
-            save_btn   = gr.Button("Save Settings", elem_id="save-btn")
-            save_status = gr.Textbox(label="Save Result", interactive=False)
+                # ── API / Model ──────────────────────────────────────────
+                with gr.Accordion("API & Model Settings", open=False):
+                    setup_status = gr.Textbox(label="Setup Checklist", lines=8, interactive=False)
+                    with gr.Row():
+                        check_btn = gr.Button("Check Setup Status", variant="secondary")
+                        init_btn  = gr.Button("Initialize System (first run)", elem_id="init-btn")
+                    init_status = gr.Textbox(label="Init Result", interactive=False)
 
-            gr.Markdown("""
----
-### Gmail Setup
-1. Go to [Google Cloud Console](https://console.cloud.google.com)
-2. Create a project → Enable **Gmail API**
-3. Credentials → Create **OAuth 2.0 Client ID** → **Desktop App**
-4. Download JSON → rename to `credentials.json`
-5. Place in `data/credentials.json`
+                    gr.Markdown("---")
 
-On next **Run**, your browser will open for Gmail sign-in (one time only).
-""")
+                    with gr.Row():
+                        api_key_field  = gr.Textbox(label="OpenAI API Key", type="password", placeholder="sk-...")
+                        api_base_field = gr.Textbox(label="API Base URL",   placeholder="https://api.openai.com/v1")
 
-            check_btn.click(check_setup, outputs=[setup_status])
-            app.load(check_setup, outputs=[setup_status])
+                    with gr.Row():
+                        model_field = gr.Textbox(label="LLM Model",                  placeholder="gpt-4o-mini")
+                        poll_field  = gr.Textbox(label="Poll Interval (seconds)",     placeholder="300")
 
-            init_btn.click(initialize_system, outputs=[init_status])
+                    save_btn    = gr.Button("Save API Settings", elem_id="save-btn")
+                    save_status = gr.Textbox(label="Save Result", interactive=False)
 
-            save_btn.click(
-                save_settings,
-                inputs=[api_key_field, api_base_field, model_field, poll_field],
-                outputs=[save_status]
-            )
-            app.load(load_settings, outputs=[api_key_field, api_base_field, model_field, poll_field, save_status])
+                    gr.Markdown("""
+    ---
+    ### Gmail Setup
+    1. Go to [Google Cloud Console](https://console.cloud.google.com)
+    2. Create a project → Enable **Gmail API**
+    3. Credentials → Create **OAuth 2.0 Client ID** → **Desktop App**
+    4. Download JSON → rename to `credentials.json`
+    5. Place in `data/credentials.json`
+
+    On next **Run**, your browser will open for Gmail sign-in (one time only).
+    """)
+                    check_btn.click(check_setup, outputs=[setup_status])
+                    app.load(check_setup, outputs=[setup_status])
+                    init_btn.click(initialize_system, outputs=[init_status])
+                    save_btn.click(
+                        save_settings,
+                        inputs=[api_key_field, api_base_field, model_field, poll_field],
+                        outputs=[save_status]
+                    )
+                    app.load(load_settings, outputs=[api_key_field, api_base_field, model_field, poll_field, save_status])
+
+            # ── AI Assistant chatbot ──────────────────────────────────────
+            with gr.Tab("AI Assistant", elem_id="chat-col"):
+                gr.Markdown("""
+    ## 🤖 AI Assistant
+    *Approve drafts, ask questions, tell me about yourself — I remember everything.*
+    """)
+                chatbot = gr.Chatbot(
+                    label="",
+                    height=560,
+                    placeholder="*I'm ready — ask anything or type **yes** to approve.*",
+                    layout="bubble",
+                )
+
+                # Quick-action buttons
+                with gr.Row():
+                    quick_yes = gr.Button("✅ Yes / Approve", size="sm", variant="primary")
+                    quick_no  = gr.Button("❌ No / Reject",  size="sm", variant="stop")
+                with gr.Row():
+                    quick_pending = gr.Button("📋 Show Pending", size="sm")
+                    quick_profile = gr.Button("👤 My Profile",   size="sm")
+
+                chat_input = gr.Textbox(
+                    placeholder="Ask anything, or just type 'yes' to approve…",
+                    show_label=False,
+                    lines=2,
+                    max_lines=4,
+                )
+                with gr.Row():
+                    chat_send  = gr.Button("Send", variant="primary", elem_id="chat-send", scale=3)
+                    chat_clear = gr.Button("Clear", scale=1)
+
+                # Wire send / submit
+                chat_send.click(chat_handler,  inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
+                chat_input.submit(chat_handler, inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
+                chat_clear.click(lambda: ([], ""), outputs=[chatbot, chat_input])
+
+                # Quick-action buttons inject preset text then trigger handler
+                quick_yes.click(
+                    lambda h: chat_handler("yes", h),
+                    inputs=[chatbot], outputs=[chatbot, chat_input]
+                )
+                quick_no.click(
+                    lambda h: chat_handler("no", h),
+                    inputs=[chatbot], outputs=[chatbot, chat_input]
+                )
+                quick_pending.click(
+                    lambda h: chat_handler("show me all pending approvals with full details", h),
+                    inputs=[chatbot], outputs=[chatbot, chat_input]
+                )
+                quick_profile.click(
+                    lambda h: chat_handler("what do you know about me? show my profile", h),
+                    inputs=[chatbot], outputs=[chatbot, chat_input]
+                )
+
+                # Greet user on load with pending count
+                def _bot_greet():
+                    pending = _pending_approvals_summary()
+                    n = len([l for l in pending.splitlines() if l.strip()]) if pending != "None" else 0
+                    if n:
+                        msg = f"\U0001f44b Hi! You have **{n} draft(s)** waiting for approval. Type **yes** to approve the first one, or click **Show Pending** to review all."
+                    else:
+                        msg = "\U0001f44b Hi! No drafts pending right now. Run the workflow to scan your inbox. Ask me anything about your applications!"
+                    # Gradio 6.x messages format
+                    return [{"role": "assistant", "content": msg}]
+
+                app.load(_bot_greet, outputs=[chatbot])
 
 
 # ════════════════════════════════════════════════════════════════════════════
