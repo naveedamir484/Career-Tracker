@@ -1,0 +1,311 @@
+"""Gmail MCP Tool Server.
+
+Exposes Gmail API operations as MCP tools that the LangGraph workflow
+can invoke. Handles OAuth2 authentication, token refresh, and message
+parsing.
+
+Usage (standalone)::
+
+    python -m career_tracker.mcp_servers.gmail_server
+
+Or as an MCP server via stdio transport.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+from email.mime.text import MIMEText
+from pathlib import Path
+from typing import Any, Optional
+
+import structlog
+from mcp.server.fastmcp import FastMCP
+
+from career_tracker.config import get_settings
+
+logger = structlog.get_logger(__name__)
+
+mcp = FastMCP("GmailToolServer")
+
+
+def _get_gmail_service():
+    """Build and return an authenticated Gmail API service.
+
+    Handles the OAuth2 flow:
+    1. If token.json exists and is valid, use it.
+    2. If token.json is expired, refresh it.
+    3. If no token.json, open browser for OAuth consent.
+    """
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from google_auth_oauthlib.flow import InstalledAppFlow
+    from googleapiclient.discovery import build
+
+    settings = get_settings()
+    creds_path = settings.resolve_path(settings.gmail_credentials_path)
+    token_path = settings.resolve_path(settings.gmail_token_path)
+    scopes = settings.gmail_scopes
+
+    creds = None
+
+    # Load existing token
+    if token_path.exists():
+        creds = Credentials.from_authorized_user_file(str(token_path), scopes)
+
+    # Refresh or re-authenticate
+    if not creds or not creds.valid:
+        if creds and creds.expired and creds.refresh_token:
+            creds.refresh(Request())
+            logger.info("gmail.token_refreshed")
+        else:
+            if not creds_path.exists():
+                raise FileNotFoundError(
+                    f"Gmail credentials not found at {creds_path}. "
+                    "Download credentials.json from Google Cloud Console "
+                    "and place it in the data/ directory."
+                )
+            flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), scopes)
+            creds = flow.run_local_server(port=0)
+            logger.info("gmail.authenticated_via_browser")
+
+        # Save token for future runs
+        token_path.parent.mkdir(parents=True, exist_ok=True)
+        token_path.write_text(creds.to_json())
+
+    return build("gmail", "v1", credentials=creds)
+
+
+def _parse_message(msg: dict) -> dict:
+    """Parse a raw Gmail API message into a structured dict."""
+    headers = {h["name"].lower(): h["value"] for h in msg.get("payload", {}).get("headers", [])}
+
+    # Extract body
+    body_text = ""
+    body_html = ""
+    attachments = []
+
+    def _extract_parts(payload: dict) -> None:
+        nonlocal body_text, body_html
+        mime_type = payload.get("mimeType", "")
+
+        if "parts" in payload:
+            for part in payload["parts"]:
+                _extract_parts(part)
+        elif mime_type == "text/plain" and "data" in payload.get("body", {}):
+            body_text = base64.urlsafe_b64decode(
+                payload["body"]["data"]
+            ).decode("utf-8", errors="replace")
+        elif mime_type == "text/html" and "data" in payload.get("body", {}):
+            body_html = base64.urlsafe_b64decode(
+                payload["body"]["data"]
+            ).decode("utf-8", errors="replace")
+
+        # Track attachments
+        if payload.get("filename"):
+            attachments.append({
+                "attachment_id": payload.get("body", {}).get("attachmentId", ""),
+                "filename": payload["filename"],
+                "mime_type": mime_type,
+                "size_bytes": int(payload.get("body", {}).get("size", 0)),
+            })
+
+    _extract_parts(msg.get("payload", {}))
+
+    return {
+        "message_id": msg["id"],
+        "thread_id": msg.get("threadId", ""),
+        "subject": headers.get("subject", "(no subject)"),
+        "sender": headers.get("from", ""),
+        "recipient": headers.get("to", ""),
+        "date": headers.get("date", ""),
+        "body_text": body_text,
+        "body_html": body_html or None,
+        "labels": msg.get("labelIds", []),
+        "attachments": attachments,
+        "is_read": "UNREAD" not in msg.get("labelIds", []),
+    }
+
+
+@mcp.tool()
+def list_unread_emails(max_results: int = 20, label: str = "INBOX") -> list[dict]:
+    """List unread emails from Gmail.
+
+    Args:
+        max_results: Maximum number of emails to fetch (default 20).
+        label: Gmail label to filter by (default INBOX).
+
+    Returns:
+        List of parsed email dicts with message_id, subject, sender, body, etc.
+    """
+    service = _get_gmail_service()
+
+    results = (
+        service.users()
+        .messages()
+        .list(
+            userId="me",
+            labelIds=[label, "UNREAD"],
+            maxResults=max_results,
+        )
+        .execute()
+    )
+
+    messages = results.get("messages", [])
+    if not messages:
+        logger.info("gmail.no_unread_emails")
+        return []
+
+    parsed = []
+    for msg_stub in messages:
+        msg = (
+            service.users()
+            .messages()
+            .get(userId="me", id=msg_stub["id"], format="full")
+            .execute()
+        )
+        parsed.append(_parse_message(msg))
+
+    logger.info("gmail.fetched_emails", count=len(parsed))
+    return parsed
+
+
+@mcp.tool()
+def get_email(message_id: str) -> dict:
+    """Get full email content by Gmail message ID.
+
+    Args:
+        message_id: The Gmail API message ID.
+
+    Returns:
+        Parsed email dict with full body, headers, and attachment info.
+    """
+    service = _get_gmail_service()
+    msg = (
+        service.users()
+        .messages()
+        .get(userId="me", id=message_id, format="full")
+        .execute()
+    )
+    return _parse_message(msg)
+
+
+@mcp.tool()
+def send_email(
+    to: str,
+    subject: str,
+    body: str,
+    reply_to_message_id: Optional[str] = None,
+) -> dict:
+    """Send an email via Gmail.
+
+    IMPORTANT: This tool should only be called AFTER human approval.
+
+    Args:
+        to: Recipient email address.
+        subject: Email subject line.
+        body: Email body text.
+        reply_to_message_id: If replying, the original message ID for threading.
+
+    Returns:
+        Dict with the sent message ID and thread ID.
+    """
+    service = _get_gmail_service()
+
+    message = MIMEText(body)
+    message["to"] = to
+    message["subject"] = subject
+
+    # If replying, set threading headers
+    if reply_to_message_id:
+        original = (
+            service.users()
+            .messages()
+            .get(userId="me", id=reply_to_message_id, format="metadata",
+                 metadataHeaders=["Message-ID", "References", "In-Reply-To"])
+            .execute()
+        )
+        headers = {
+            h["name"]: h["value"]
+            for h in original.get("payload", {}).get("headers", [])
+        }
+        if "Message-ID" in headers:
+            message["In-Reply-To"] = headers["Message-ID"]
+            message["References"] = headers.get("References", "") + " " + headers["Message-ID"]
+
+    raw = base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")
+    body_payload: dict[str, Any] = {"raw": raw}
+
+    if reply_to_message_id:
+        # Get the thread ID from the original message
+        original_msg = (
+            service.users()
+            .messages()
+            .get(userId="me", id=reply_to_message_id, format="minimal")
+            .execute()
+        )
+        body_payload["threadId"] = original_msg.get("threadId")
+
+    sent = (
+        service.users()
+        .messages()
+        .send(userId="me", body=body_payload)
+        .execute()
+    )
+
+    logger.info("gmail.email_sent", to=to, subject=subject, message_id=sent["id"])
+    return {
+        "message_id": sent["id"],
+        "thread_id": sent.get("threadId", ""),
+        "status": "sent",
+    }
+
+
+@mcp.tool()
+def download_attachment(
+    message_id: str,
+    attachment_id: str,
+    filename: str,
+) -> str:
+    """Download an email attachment to local storage.
+
+    Args:
+        message_id: Gmail message ID containing the attachment.
+        attachment_id: The attachment ID within the message.
+        filename: Desired filename for the downloaded file.
+
+    Returns:
+        The local file path where the attachment was saved.
+    """
+    settings = get_settings()
+    service = _get_gmail_service()
+
+    attachment = (
+        service.users()
+        .messages()
+        .attachments()
+        .get(userId="me", messageId=message_id, id=attachment_id)
+        .execute()
+    )
+
+    data = base64.urlsafe_b64decode(attachment["data"])
+
+    save_dir = settings.resolve_path(settings.attachments_dir)
+    save_dir.mkdir(parents=True, exist_ok=True)
+    save_path = save_dir / filename
+
+    # Avoid overwriting — add suffix if file exists
+    counter = 1
+    original_stem = save_path.stem
+    while save_path.exists():
+        save_path = save_dir / f"{original_stem}_{counter}{save_path.suffix}"
+        counter += 1
+
+    save_path.write_bytes(data)
+    logger.info("gmail.attachment_downloaded", path=str(save_path), size=len(data))
+    return str(save_path)
+
+
+if __name__ == "__main__":
+    mcp.run(transport="stdio")
