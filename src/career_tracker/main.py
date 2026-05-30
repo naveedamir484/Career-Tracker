@@ -1,4 +1,4 @@
-"""Career Tracker — Main entry point and CLI runner.
+"""Career Tracker -- Main entry point and CLI runner.
 
 Provides a command-line interface for:
 - Running the email processing workflow
@@ -48,43 +48,43 @@ logger = structlog.get_logger(__name__)
 
 def cmd_init(args: argparse.Namespace) -> None:
     """Initialize the Career Tracker system."""
-    print("🚀 Initializing Career Tracker...")
+    print("[*] Initializing Career Tracker...")
 
     settings = get_settings()
     settings.ensure_directories()
-    print(f"  ✓ Data directories created")
+    print("  [OK] Data directories created")
 
     # Initialize database
     from career_tracker.db.database import get_database
     db = get_database()
-    print(f"  ✓ Database initialized at {settings.resolve_path(settings.db_path)}")
+    print(f"  [OK] Database initialized at {settings.resolve_path(settings.db_path)}")
 
     # Initialize ChromaDB
     from career_tracker.memory.store import get_memory_store
     store = get_memory_store()
-    print(f"  ✓ ChromaDB initialized at {settings.resolve_path(settings.chroma_path)}")
+    print(f"  [OK] ChromaDB initialized at {settings.resolve_path(settings.chroma_path)}")
 
     # Check for Gmail credentials
     creds_path = settings.resolve_path(settings.gmail_credentials_path)
     if creds_path.exists():
-        print(f"  ✓ Gmail credentials found")
+        print("  [OK] Gmail credentials found")
     else:
-        print(f"  ⚠ Gmail credentials NOT found at {creds_path}")
-        print(f"    Download credentials.json from Google Cloud Console")
+        print(f"  [!!] Gmail credentials NOT found at {creds_path}")
+        print("       Download credentials.json from Google Cloud Console")
 
     # Check for .env file
     env_path = PROJECT_ROOT / ".env"
     if env_path.exists():
-        print(f"  ✓ .env file found")
+        print("  [OK] .env file found")
     else:
-        print(f"  ⚠ .env file NOT found — copy .env.example to .env and configure")
+        print("  [!!] .env file NOT found -- copy .env.example to .env and configure")
 
-    print("\n✅ Initialization complete!")
+    print("\n[DONE] Initialization complete!")
 
 
 def cmd_run(args: argparse.Namespace) -> None:
     """Run a single email processing cycle."""
-    print("📧 Running email processing cycle...")
+    print("[*] Running email processing cycle...")
 
     from career_tracker.graph.workflow import build_workflow, run_workflow
 
@@ -98,22 +98,22 @@ def cmd_run(args: argparse.Namespace) -> None:
     errors = result.get("errors", []) if result else []
     pending = result.get("pending_approvals", []) if result else []
 
-    print(f"\n📊 Results:")
-    print(f"  Emails processed: {len(processed)}")
+    print(f"\n[Results]")
+    print(f"  Emails processed:  {len(processed)}")
     print(f"  Pending approvals: {len(pending)}")
-    print(f"  Errors: {len(errors)}")
+    print(f"  Errors:            {len(errors)}")
 
     if pending:
-        print(f"\n📋 Pending Approvals:")
+        print("\n[Pending Approvals]")
         for approval in pending:
-            print(f"  • [{approval.get('id', '?')[:8]}] "
-                  f"{approval.get('action_type', '?')} — "
+            print(f"  [{approval.get('id', '?')[:8]}] "
+                  f"{approval.get('action_type', '?')} -- "
                   f"Status: {approval.get('status', '?')}")
 
     if errors:
-        print(f"\n⚠️  Errors:")
+        print("\n[Errors]")
         for error in errors:
-            print(f"  • [{error.get('node', '?')}] "
+            print(f"  [{error.get('node', '?')}] "
                   f"{error.get('error_type', '?')}: {error.get('message', '')[:100]}")
 
 
@@ -122,8 +122,8 @@ def cmd_watch(args: argparse.Namespace) -> None:
     settings = get_settings()
     interval = args.interval or settings.email_poll_interval_seconds
 
-    print(f"👁️  Watching for new emails (polling every {interval}s)...")
-    print("   Press Ctrl+C to stop.\n")
+    print(f"[*] Watching for new emails (polling every {interval}s)...")
+    print("    Press Ctrl+C to stop.\n")
 
     from career_tracker.graph.workflow import build_workflow, run_workflow
 
@@ -140,16 +140,16 @@ def cmd_watch(args: argparse.Namespace) -> None:
                 result = run_workflow(workflow, thread_id=thread_id)
                 processed = result.get("processed_email_ids", []) if result else []
                 if processed:
-                    print(f"  → Processed {len(processed)} email(s)")
+                    print(f"  -> Processed {len(processed)} email(s)")
                 else:
-                    print(f"  → No new emails")
+                    print(f"  -> No new emails")
             except Exception as e:
-                print(f"  ⚠️  Error: {e}")
+                print(f"  [ERROR] {e}")
 
             time.sleep(interval)
 
     except KeyboardInterrupt:
-        print("\n\n👋 Stopped watching.")
+        print("\n\nStopped watching.")
 
 
 def cmd_approvals(args: argparse.Namespace) -> None:
@@ -159,10 +159,10 @@ def cmd_approvals(args: argparse.Namespace) -> None:
     pending = get_pending_approvals()
 
     if not pending:
-        print("✅ No pending approvals.")
+        print("[OK] No pending approvals.")
         return
 
-    print(f"\n📋 Pending Approvals ({len(pending)}):\n")
+    print(f"\n[Pending Approvals ({len(pending)})]\n")
     for i, item in enumerate(pending, 1):
         payload = item.get("payload", {})
         if isinstance(payload, str):
@@ -192,15 +192,15 @@ def cmd_approve(args: argparse.Namespace) -> None:
         decision="APPROVED",
         notes=args.notes,
     )
-    print(f"✅ Approved: {result.get('id', args.approval_id)}")
+    print(f"[APPROVED] {result.get('id', args.approval_id)}")
 
     # Optionally resume the workflow to send the email
     if result.get("action_type") == "send_email":
-        print("📤 Resuming workflow to send email...")
+        print("[*] Resuming workflow to send email...")
         from career_tracker.graph.workflow import build_workflow, resume_workflow
         workflow = build_workflow()
         resume_workflow(workflow, thread_id="main")
-        print("✅ Email sent!")
+        print("[OK] Email sent!")
 
 
 def cmd_reject(args: argparse.Namespace) -> None:
@@ -212,7 +212,7 @@ def cmd_reject(args: argparse.Namespace) -> None:
         decision="REJECTED",
         notes=args.notes,
     )
-    print(f"❌ Rejected: {result.get('id', args.approval_id)}")
+    print(f"[REJECTED] {result.get('id', args.approval_id)}")
 
 
 def cmd_apps(args: argparse.Namespace) -> None:
@@ -228,23 +228,23 @@ def cmd_apps(args: argparse.Namespace) -> None:
         apps = repo.get_all(limit=args.limit)
 
     if not apps:
-        print("📭 No applications tracked yet.")
+        print("No applications tracked yet.")
         return
 
-    print(f"\n📊 Applications ({len(apps)}):\n")
+    print(f"\n[Applications ({len(apps)})]\n")
     for app in apps:
-        status_emoji = {
-            "DISCOVERED": "🔍",
-            "APPLIED": "📤",
-            "SCREENING": "📞",
-            "INTERVIEWING": "🎤",
-            "OFFER": "🎉",
-            "REJECTED": "❌",
-            "WITHDRAWN": "🚪",
-        }.get(app.status.value, "❓")
+        status_label = {
+            "DISCOVERED": "[DISCOVERED]",
+            "APPLIED":    "[APPLIED]   ",
+            "SCREENING":  "[SCREENING] ",
+            "INTERVIEWING": "[INTERVIEW] ",
+            "OFFER":      "[OFFER]     ",
+            "REJECTED":   "[REJECTED]  ",
+            "WITHDRAWN":  "[WITHDRAWN] ",
+        }.get(app.status.value, "[UNKNOWN]   ")
 
-        print(f"  {status_emoji} {app.company} — {app.role}")
-        print(f"     Status: {app.status.value} | Updated: {app.updated_at.strftime('%Y-%m-%d')}")
+        print(f"  {status_label} {app.company} -- {app.role}")
+        print(f"     Updated: {app.updated_at.strftime('%Y-%m-%d')}")
         if app.location:
             print(f"     Location: {app.location}")
         print()
@@ -252,9 +252,14 @@ def cmd_apps(args: argparse.Namespace) -> None:
 
 def main() -> None:
     """Main CLI entry point."""
+    # Ensure stdout uses UTF-8 on Windows to avoid codec errors
+    import sys, io
+    if hasattr(sys.stdout, 'reconfigure'):
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
     parser = argparse.ArgumentParser(
         prog="career-tracker",
-        description="🎯 Career Tracker — Local-first AI Job Application Assistant",
+        description="Career Tracker -- Local-first AI Job Application Assistant",
     )
     parser.add_argument(
         "--log-level", default="INFO", choices=["DEBUG", "INFO", "WARNING", "ERROR"],

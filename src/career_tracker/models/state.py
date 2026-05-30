@@ -73,3 +73,6 @@ class WorkflowState(TypedDict, total=False):
     current_node: str
     retry_count: int
     should_continue: bool
+
+    # ── Fetch stats (funnel counts for UI display) ───────────────────────
+    fetch_stats: Optional[dict]

@@ -16,10 +16,10 @@ Usage::
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import structlog
-from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 
@@ -44,6 +44,21 @@ from career_tracker.graph.nodes.store_application import store_application_node
 from career_tracker.models.state import WorkflowState
 
 logger = structlog.get_logger(__name__)
+
+
+def _make_checkpointer():
+    """Create a SQLite checkpointer, falling back to in-memory if needed."""
+    try:
+        from langgraph.checkpoint.sqlite import SqliteSaver
+        settings = get_settings()
+        checkpoint_path = settings.resolve_path(settings.db_path)
+        checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(checkpoint_path), check_same_thread=False)
+        return SqliteSaver(conn)
+    except Exception as e:
+        logger.warning("workflow.sqlite_checkpointer_failed", error=str(e))
+        from langgraph.checkpoint.memory import MemorySaver
+        return MemorySaver()
 
 
 def build_workflow() -> CompiledStateGraph:
@@ -130,22 +145,15 @@ def build_workflow() -> CompiledStateGraph:
     graph.add_edge("error_recovery", END)
 
     # ── Compile with checkpointing ───────────────────────────────────────
-    settings = get_settings()
-    checkpoint_path = settings.resolve_path(settings.db_path)
-    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-
-    checkpointer = SqliteSaver.from_conn_string(str(checkpoint_path))
+    checkpointer = _make_checkpointer()
 
     compiled = graph.compile(
         checkpointer=checkpointer,
-        interrupt_before=["human_approval"],  # Pause for human review
+        # No interrupt_before — human_approval_node saves drafts to DB
+        # and the UI loops to process all emails in one batch run.
     )
 
-    logger.info(
-        "workflow.compiled",
-        nodes=list(graph.nodes.keys()),
-        checkpoint_path=str(checkpoint_path),
-    )
+    logger.info("workflow.compiled", nodes=list(graph.nodes.keys()))
 
     return compiled
 
@@ -154,16 +162,18 @@ def run_workflow(
     workflow: CompiledStateGraph,
     thread_id: str = "main",
     initial_state: dict | None = None,
+    log_fn=None,
 ) -> dict:
-    """Execute a single cycle of the workflow.
+    """Execute a single email processing cycle.
 
     Args:
         workflow: The compiled LangGraph workflow.
-        thread_id: Thread ID for checkpointing (allows multiple parallel sessions).
+        thread_id: Thread ID for checkpointing.
         initial_state: Optional initial state overrides.
+        log_fn: Optional callable(str) for live progress updates.
 
     Returns:
-        The final workflow state after execution (or interruption).
+        The full accumulated workflow state after execution.
     """
     config = {"configurable": {"thread_id": thread_id}}
 
@@ -180,6 +190,7 @@ def run_workflow(
         "pending_approvals": [],
         "processed_email_ids": [],
         "errors": [],
+        "fetch_stats": None,
         "current_node": "start",
         "retry_count": 0,
         "should_continue": True,
@@ -187,15 +198,98 @@ def run_workflow(
 
     logger.info("workflow.run.start", thread_id=thread_id)
 
-    result = None
-    for event in workflow.stream(state, config):
-        # Each event is a dict of {node_name: state_update}
-        for node_name, update in event.items():
-            logger.debug("workflow.run.node_complete", node=node_name)
-            result = update
+    _LIST_KEYS = {"emails", "pending_approvals", "processed_email_ids", "errors"}
+    accumulated = dict(state)
+
+    # Human-readable labels for each node
+    _NODE_LABELS = {
+        "fetch_emails":           "Fetching emails from Gmail",
+        "classify_email":         "Classifying email",
+        "extract_job_info":       "Extracting job details",
+        "extract_recruiter_info": "Extracting recruiter info",
+        "draft_reply":            "Drafting reply",
+        "store_application":      "Saving application to DB",
+        "human_approval":         "Queuing draft for approval",
+        "send_reply":             "Sending reply",
+        "interview":              "Processing interview invite",
+        "rejection":              "Processing rejection",
+        "ignore":                 "Ignoring non-recruitment email",
+        "error_recovery":         "Recovering from error",
+    }
+
+    def _emit(node_name: str, update: dict) -> None:
+        """Fire log_fn with a human-readable progress line."""
+        if not log_fn or node_name in ("__interrupt__", "__end__"):
+            return
+        label = _NODE_LABELS.get(node_name, node_name)
+        detail = ""
+
+        if node_name == "fetch_emails":
+            stats = update.get("fetch_stats") or {}
+            total  = stats.get("total_in_window", 0)
+            new    = stats.get("new_emails", 0)
+            skip   = stats.get("already_seen", 0)
+            detail = f"  ({total} in window, {new} new, {skip} skipped)"
+
+        elif node_name == "classify_email":
+            clf   = update.get("classification") or {}
+            email = accumulated.get("current_email") or {}
+            subj  = (email.get("subject") or "")[:55]
+            cat   = clf.get("category", "?")
+            conf  = clf.get("confidence", 0)
+            detail = f"  [{cat}  {conf:.0%}]  \"{subj}\""
+
+        elif node_name == "human_approval":
+            pending = update.get("pending_approvals") or []
+            if pending:
+                a     = pending[-1]
+                draft = (a.get("payload") or {}).get("draft") or {}
+                subj  = (draft.get("subject") or a.get("action_type", ""))[:55]
+                detail = f"  \"{subj}\""
+
+        elif node_name == "ignore":
+            email = accumulated.get("current_email") or {}
+            subj  = (email.get("subject") or "")[:55]
+            detail = f"  \"{subj}\""
+
+        # Use ASCII-safe output to avoid Windows charmap issues
+        line = f"  {label}{detail}"
+        try:
+            log_fn(line)
+        except UnicodeEncodeError:
+            log_fn(line.encode("ascii", errors="replace").decode("ascii"))
+
+    try:
+        for event in workflow.stream(state, config):
+            for node_name, update in event.items():
+                logger.debug("workflow.run.node_complete", node=node_name)
+                if not isinstance(update, dict):
+                    continue
+                # Emit progress BEFORE accumulating so we can read current_email from accumulated
+                _emit(node_name, update)
+                # Merge into accumulated state
+                for k, v in update.items():
+                    if k in _LIST_KEYS and isinstance(v, list):
+                        accumulated[k] = (accumulated.get(k) or []) + v
+                    else:
+                        accumulated[k] = v
+    except Exception as e:
+        err_msg = str(e).encode("ascii", errors="replace").decode("ascii")
+        logger.info("workflow.run.stopped", reason=err_msg)
+        if log_fn:
+            log_fn(f"  [stopped early: {err_msg[:80]}]")
+        try:
+            snapshot = workflow.get_state(config)
+            if snapshot and snapshot.values:
+                for k, v in snapshot.values.items():
+                    if k not in accumulated or accumulated[k] is None:
+                        accumulated[k] = v
+        except Exception:
+            pass
 
     logger.info("workflow.run.complete", thread_id=thread_id)
-    return result or state
+    return accumulated
+
 
 
 def resume_workflow(

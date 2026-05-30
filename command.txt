@@ -1,0 +1,14 @@
+# See drafts waiting for your approval
+.\Scripts\career-tracker.exe approvals
+
+# Approve a draft (copy the ID from approvals output)
+.\Scripts\career-tracker.exe approve <id>
+
+# Reject a draft
+.\Scripts\career-tracker.exe reject <id>
+
+# See all tracked job applications
+.\Scripts\career-tracker.exe apps
+
+# Run continuously every 5 minutes
+.\Scripts\career-tracker.exe watch

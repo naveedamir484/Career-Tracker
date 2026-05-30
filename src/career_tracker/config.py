@@ -70,6 +70,8 @@ class Settings(BaseSettings):
 
     # ── Workflow ─────────────────────────────────────────────────────────
     email_poll_interval_seconds: int = Field(default=300, ge=30)
+    email_lookback_hours: int = Field(default=24, ge=1, le=720,
+        description="How many hours back to scan for emails on each run")
     max_retries: int = Field(default=3, ge=1)
     classification_confidence_threshold: float = Field(default=0.7, ge=0.0, le=1.0)
 

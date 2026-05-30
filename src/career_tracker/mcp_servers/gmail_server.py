@@ -130,7 +130,7 @@ def _parse_message(msg: dict) -> dict:
 
 @mcp.tool()
 def list_unread_emails(max_results: int = 20, label: str = "INBOX") -> list[dict]:
-    """List unread emails from Gmail.
+    """List unread emails from Gmail (legacy — prefer fetch_recent_emails).
 
     Args:
         max_results: Maximum number of emails to fetch (default 20).
@@ -169,6 +169,81 @@ def list_unread_emails(max_results: int = 20, label: str = "INBOX") -> list[dict
 
     logger.info("gmail.fetched_emails", count=len(parsed))
     return parsed
+
+
+@mcp.tool()
+def fetch_recent_emails(
+    hours: int = 24,
+    max_results: int = 50,
+    label: str = "INBOX",
+) -> dict:
+    """Fetch all emails from the last N hours with full counts for the funnel display.
+
+    Args:
+        hours: Look-back window in hours (default 24).
+        max_results: Maximum emails to fetch in the window (default 50).
+        label: Gmail label filter (default INBOX).
+
+    Returns:
+        Dict with:
+          - emails: list of parsed email dicts (all in window)
+          - total_in_window: count of all emails in the time window
+          - unread_count: how many were unread
+    """
+    service = _get_gmail_service()
+
+    # Gmail search query for time window
+    query = f"newer_than:{hours}h"
+
+    results = (
+        service.users()
+        .messages()
+        .list(
+            userId="me",
+            labelIds=[label],
+            q=query,
+            maxResults=max_results,
+        )
+        .execute()
+    )
+
+    messages = results.get("messages", [])
+    total_in_window = results.get("resultSizeEstimate", len(messages))
+
+    if not messages:
+        logger.info("gmail.no_recent_emails", hours=hours)
+        return {
+            "emails": [],
+            "total_in_window": 0,
+            "unread_count": 0,
+        }
+
+    parsed = []
+    unread_count = 0
+    for msg_stub in messages:
+        msg = (
+            service.users()
+            .messages()
+            .get(userId="me", id=msg_stub["id"], format="full")
+            .execute()
+        )
+        email = _parse_message(msg)
+        parsed.append(email)
+        if not email["is_read"]:
+            unread_count += 1
+
+    logger.info(
+        "gmail.fetched_recent",
+        hours=hours,
+        total_in_window=total_in_window,
+        fetched=len(parsed),
+        unread=unread_count,
+    )
+    return {
+        "emails": parsed,
+        "total_in_window": total_in_window,
+        "unread_count": unread_count,
+    }
 
 
 @mcp.tool()
