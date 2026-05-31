@@ -242,17 +242,35 @@ def _batch_worker(log_q):
         log_q.put(None)   # sentinel — signals generator to stop
 
 
-def do_run():
-    """Gradio generator: starts batch worker thread, streams log lines to UI."""
+def run_workflow_from_inbox(history: list):
+    """Gradio generator: starts batch worker thread, streams log lines to Chatbot,
+    opens the chatbot panel, and automatically refreshes the Inbox tab when complete.
+    """
     global _workflow_running
+    history = list(history or [])
     if _workflow_running:
-        yield "Busy", "Already running — please wait until the current run finishes."
+        history.append({
+            "role": "assistant",
+            "content": "⚠️ **Workflow is already running.** Please wait for the current run to finish."
+        })
+        yield history, gr.skip(), gr.skip(), gr.skip()
         return
 
     _workflow_running = True
+    
+    # Append the starting message block to chatbot history
+    log_msg_index = len(history)
+    history.append({
+        "role": "assistant",
+        "content": "⚙️ **Starting Workflow...**\n\n```bash\nInitializing batch run...\n```"
+    })
+    
+    # Yield immediately to open chatbot and show the initial log
+    # We update the invisible `open_chat_trigger` with a new value
+    yield history, str(time.time()), gr.skip(), gr.skip()
+
     import queue as Q
     import threading
-    import time
 
     log_q = Q.Queue()
     t = threading.Thread(target=_batch_worker, args=(log_q,), daemon=True)
@@ -262,32 +280,51 @@ def do_run():
     try:
         while True:
             new_msgs = False
-            # Drain all available messages currently in the queue
             while True:
                 try:
-                    # block slightly on the first read of this cycle to wait for data
+                    # check for messages
                     msg = log_q.get(timeout=0.1 if not new_msgs else 0)
                 except Q.Empty:
                     break
                 
                 if msg is None:   # sentinel — worker finished
-                    yield "Done", "\n".join(lines)
+                    # Final update with completed status
+                    history[log_msg_index] = {
+                        "role": "assistant",
+                        "content": "⚙️ **Workflow Execution**\n\n```bash\n" + "\n".join(lines) + "\n```\n\n✅ **Workflow Completed!**"
+                    }
+                    
+                    # Try to fetch fresh emails automatically
+                    try:
+                        html, status = load_emails("ALL", 50)
+                    except Exception as e:
+                        html, status = f"<p style='color:red;'>Error reloading emails: {e}</p>", f"Error: {e}"
+                        
+                    yield history, gr.skip(), html, status
                     return
                 
                 lines.append(msg)
                 new_msgs = True
                 
             if new_msgs:
-                yield "Running...", "\n".join(lines)
+                history[log_msg_index] = {
+                    "role": "assistant",
+                    "content": "⚙️ **Running Workflow...**\n\n```bash\n" + "\n".join(lines) + "\n```"
+                }
+                yield history, gr.skip(), gr.skip(), gr.skip()
                 
             # If thread died for some reason, break
             if not t.is_alive() and log_q.empty():
                 break
 
+    except Exception as e:
+        history[log_msg_index] = {
+            "role": "assistant",
+            "content": f"⚙️ **Workflow Error**\n\n```bash\n" + "\n".join(lines) + f"\n\n[CRITICAL ERROR] {e}\n```"
+        }
+        yield history, gr.skip(), gr.skip(), gr.skip()
     finally:
         _workflow_running = False
-
-    yield "Done", "\n".join(lines)
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -1415,32 +1452,6 @@ with gr.Blocks(title="Career Tracker") as app:
                 refresh_dash_btn.click(refresh_dashboard, outputs=[stats_md, activity_md])
                 app.load(refresh_dashboard, outputs=[stats_md, activity_md])
 
-            # ── RUN WORKFLOW ─────────────────────────────────────────────────
-            with gr.Tab("Run Workflow"):
-                gr.Markdown("""
-    ### Process your Gmail inbox
-
-    Scans your inbox for the chosen time window, skips already-processed emails,
-    and queues recruitment emails for classification -> draft reply -> your approval.
-    Live log updates as each email is processed.
-    """)
-                with gr.Row():
-                    run_btn = gr.Button("Run Now", variant="primary", elem_id="run-btn")
-
-                watch_status = gr.Textbox(label="Status", value="Idle", interactive=False)
-
-                workflow_log = gr.Textbox(
-                    label="Live Log",
-                    lines=28,
-                    max_lines=60,
-                    interactive=False,
-                    placeholder="Click 'Run Now' to start — logs will stream here in real time...",
-                )
-
-                run_btn.click(do_run, inputs=[], outputs=[watch_status, workflow_log])
-
-
-
 
             # ── APPROVALS ────────────────────────────────────────────────────
             with gr.Tab("Approvals") as tab_approvals:
@@ -1544,6 +1555,7 @@ with gr.Blocks(title="Career Tracker") as app:
                     email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=1)
                     lookback_slider = gr.Slider(minimum=1, maximum=720, value=24, step=1, label="Lookback Hours", scale=1)
                     refresh_email_btn = gr.Button("Sync & Refresh", scale=1)
+                    run_workflow_btn = gr.Button("🚀 Run Workflow", elem_id="run-btn", scale=1)
 
                 emails_status = gr.Markdown("Loading...")
                 emails_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
@@ -1763,6 +1775,13 @@ with gr.Blocks(title="Career Tracker") as app:
         quick_profile.click(
             lambda h: chat_handler("what do you know about me? show my profile", h),
             inputs=[chatbot], outputs=[chatbot, chat_input]
+        )
+
+        # Wire Run Workflow button in Inbox to our generator
+        run_workflow_btn.click(
+            run_workflow_from_inbox,
+            inputs=[chatbot],
+            outputs=[chatbot, open_chat_trigger, emails_table, emails_status]
         )
 
         # Greet user on load with pending count
