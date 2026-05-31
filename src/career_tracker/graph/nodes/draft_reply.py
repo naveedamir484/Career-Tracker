@@ -94,7 +94,24 @@ def draft_reply_node(state: WorkflowState) -> dict:
     except Exception:
         pass
 
-    # 4. Generate draft
+    # 4. Fetch thread history
+    thread_history_str = "None"
+    try:
+        from career_tracker.db.repositories.email_repo import EmailRepository
+        thread_id = current_email.get("thread_id")
+        if thread_id:
+            repo = EmailRepository()
+            thread_emails = repo.get_by_thread(thread_id)
+            past_emails = [e for e in thread_emails if e["id"] != current_email.get("message_id")]
+            if past_emails:
+                history_lines = []
+                for pe in past_emails:
+                    history_lines.append(f"--- On {pe.get('date')} {pe.get('sender')} wrote: ---\n{pe.get('body_text', '')[:1000]}")
+                thread_history_str = "\n\n".join(history_lines)
+    except Exception as e:
+        logger.warning("node.draft_reply.thread_fetch_failed", error=str(e))
+
+    # 5. Generate draft
     try:
         llm = get_structured_llm(GeneratedDraft)
 
@@ -107,6 +124,7 @@ def draft_reply_node(state: WorkflowState) -> dict:
         )
 
         user_prompt = DRAFT_REPLY_USER.format(
+            thread_history=thread_history_str,
             sender=current_email.get("sender", ""),
             subject=current_email.get("subject", ""),
             date=current_email.get("date", ""),

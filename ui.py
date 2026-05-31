@@ -134,7 +134,7 @@ def load_dashboard():
 _workflow_running = False
 
 
-def _batch_worker(hours: int, log_q):
+def _batch_worker(log_q):
     """
     Background thread: runs the full batch loop and pushes log lines to log_q.
     Sends None as a sentinel when done.
@@ -146,8 +146,6 @@ def _batch_worker(hours: int, log_q):
         sys.stderr.reconfigure(encoding="utf-8", errors="replace")
     except Exception:
         pass
-
-    os.environ["EMAIL_LOOKBACK_HOURS"] = str(hours)
 
     def log(msg: str):
         """Push a line to the queue (ASCII-safe)."""
@@ -163,7 +161,7 @@ def _batch_worker(hours: int, log_q):
         log(f"[{datetime.now().strftime('%H:%M:%S')}] Starting workflow...")
         log("Building workflow graph...")
         workflow = build_workflow()
-        log(f"Scanning inbox for last {hours} hours...")
+        log("Scanning local inbox for unprocessed emails...")
         log("")
 
         # ── Batch stats ───────────────────────────────────────────────────
@@ -214,10 +212,8 @@ def _batch_worker(hours: int, log_q):
         log("=" * 47)
         log("SUMMARY")
         log("=" * 47)
-        log(f"  Total in inbox (last {hours}h) : {first_stats.get('total_in_window', 0)}")
+        log(f"  Unprocessed emails found       : {first_stats.get('total_in_window', 0)}")
         log(f"  Unread                         : {first_stats.get('unread_count', 0)}")
-        log(f"  Already processed (skipped)    : {first_stats.get('already_seen', 0)}")
-        log(f"  New (never seen before)        : {first_stats.get('new_emails', 0)}")
         log(f"  Likely recruitment emails      : {first_stats.get('recruitment_emails', 0)}")
         log("-" * 47)
         log(f"  Processed this run             : {len(all_processed)}")
@@ -246,7 +242,7 @@ def _batch_worker(hours: int, log_q):
         log_q.put(None)   # sentinel — signals generator to stop
 
 
-def do_run(hours):
+def do_run():
     """Gradio generator: starts batch worker thread, streams log lines to UI."""
     global _workflow_running
     if _workflow_running:
@@ -259,7 +255,7 @@ def do_run(hours):
     import time
 
     log_q = Q.Queue()
-    t = threading.Thread(target=_batch_worker, args=(int(hours), log_q), daemon=True)
+    t = threading.Thread(target=_batch_worker, args=(log_q,), daemon=True)
     t.start()
 
     lines = []
@@ -664,12 +660,19 @@ def load_email_detail_by_id(selected_val: str):
         
         import html as _html_lib
         
+        import re
         if body_html and body_html.strip():
             body_content = body_html
+            # Force light mode defaults in the iframe to prevent OS dark mode from turning text white
+            head_injection = "<meta name='color-scheme' content='light'><style>body, html { color: #000000; background-color: #ffffff; }</style>"
+            if "<head>" in body_content.lower():
+                body_content = re.sub(r'(<head[^>]*>)', r'\1' + head_injection, body_content, count=1, flags=re.IGNORECASE)
+            else:
+                body_content = f"<head>{head_injection}</head>" + body_content
         elif body_text and body_text.strip():
-            body_content = f"<pre style='white-space: pre-wrap; font-family: sans-serif; padding: 10px;'>{_html_lib.escape(body_text)}</pre>"
+            body_content = f"<head><meta name='color-scheme' content='light'><style>body, html {{ color: #000000; background-color: #ffffff; }}</style></head><pre style='white-space: pre-wrap; font-family: sans-serif; padding: 10px; color: #000000;'>{_html_lib.escape(body_text)}</pre>"
         else:
-            body_content = "<p><i>(No body content)</i></p>"
+            body_content = "<head><meta name='color-scheme' content='light'><style>body, html { color: #000000; background-color: #ffffff; }</style></head><p style='color: #000000;'><i>(No body content)</i></p>"
 
         # Use an iframe with srcdoc to isolate the email's HTML/CSS from the Gradio UI
         iframe_src = _html_lib.escape(body_content)
@@ -1195,10 +1198,52 @@ body { font-family: 'Segoe UI', sans-serif; }
 #save-btn    { background: #3b82f6 !important; color: white !important; }
 .tab-nav button { font-size: 15px !important; font-weight: 600 !important; }
 /* Chat panel */
-#chat-panel { border-left: 2px solid #334155; padding-left: 12px; }
 #chat-col .label-wrap { display: none; }
 .hidden-textbox { display: none !important; }
 #chat-send  { background: #6366f1 !important; color: white !important; }
+
+/* Floating AI Assistant Overlay */
+#floating-chat-btn {
+    position: fixed !important;
+    bottom: 30px !important;
+    right: 30px !important;
+    width: 65px !important;
+    height: 65px !important;
+    border-radius: 50% !important;
+    z-index: 10000 !important;
+    font-size: 30px !important;
+    box-shadow: 0 4px 15px rgba(0,0,0,0.3) !important;
+    background: #6366f1 !important;
+    color: white !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    cursor: pointer !important;
+    border: none !important;
+    transition: transform 0.2s;
+}
+#floating-chat-btn:hover {
+    transform: scale(1.05);
+}
+#floating-chat-panel {
+    position: fixed !important;
+    top: 0 !important;
+    right: -450px;
+    width: 400px !important;
+    height: 100vh !important;
+    z-index: 9999 !important;
+    background: var(--background-fill-primary) !important;
+    box-shadow: -4px 0 25px rgba(0,0,0,0.2) !important;
+    transition: right 0.3s cubic-bezier(0.4, 0, 0.2, 1) !important;
+    padding: 20px !important;
+    border-left: 1px solid var(--border-color-primary) !important;
+    overflow-y: auto !important;
+    display: flex !important;
+    flex-direction: column !important;
+}
+#floating-chat-panel.open {
+    right: 0 !important;
+}
 """
 
 
@@ -1232,12 +1277,7 @@ with gr.Blocks(title="Career Tracker") as app:
     Live log updates as each email is processed.
     """)
                 with gr.Row():
-                    hours_slider = gr.Slider(
-                        minimum=1, maximum=168, value=24, step=1,
-                        label="Look-back window (hours)", scale=3,
-                        info="Emails from the last N hours will be scanned"
-                    )
-                    run_btn = gr.Button("Run Now", variant="primary", elem_id="run-btn", scale=1)
+                    run_btn = gr.Button("Run Now", variant="primary", elem_id="run-btn")
 
                 watch_status = gr.Textbox(label="Status", value="Idle", interactive=False)
 
@@ -1249,7 +1289,7 @@ with gr.Blocks(title="Career Tracker") as app:
                     placeholder="Click 'Run Now' to start — logs will stream here in real time...",
                 )
 
-                run_btn.click(do_run, inputs=[hours_slider], outputs=[watch_status, workflow_log])
+                run_btn.click(do_run, inputs=[], outputs=[watch_status, workflow_log])
 
 
 
@@ -1468,8 +1508,65 @@ with gr.Blocks(title="Career Tracker") as app:
                     )
                     app.load(load_settings, outputs=[api_key_field, api_base_field, model_field, poll_field, save_status])
 
-            # ── AI Assistant chatbot ──────────────────────────────────────
-            with gr.Tab("AI Assistant", elem_id="chat-col"):
+                # ── Factory Reset ─────────────────────────────────────────
+                def reset_application_data():
+                    try:
+                        import os
+                        import shutil
+                        import sqlite3
+                        
+                        data_dir = os.path.abspath("data")
+                        
+                        # Files to wipe
+                        for f_name in ["chat_memory.json", "token.json", "chroma"]:
+                            path = os.path.join(data_dir, f_name)
+                            if os.path.exists(path):
+                                if os.path.isdir(path):
+                                    shutil.rmtree(path)
+                                else:
+                                    os.remove(path)
+                                    
+                        # Database wipe
+                        db_path = os.path.join(data_dir, "career_tracker.db")
+                        if os.path.exists(db_path):
+                            try:
+                                os.remove(db_path)
+                            except Exception:
+                                # If locked, clear tables instead
+                                try:
+                                    conn = sqlite3.connect(db_path)
+                                    cur = conn.cursor()
+                                    cur.execute("SELECT name FROM sqlite_master WHERE type='table';")
+                                    tables = cur.fetchall()
+                                    for t in tables:
+                                        t_name = t[0]
+                                        if t_name != "sqlite_sequence":
+                                            cur.execute(f"DELETE FROM {t_name}")
+                                    conn.commit()
+                                    conn.close()
+                                except Exception as e2:
+                                    return f"Partially reset. Failed to clear database: {e2}"
+                        
+                        return "Reset successful! Data, cache, and memory have been wiped. Restart the app for a fresh start."
+                    except Exception as e:
+                        return f"Error during reset: {str(e)}"
+
+                with gr.Accordion("Factory Reset", open=False):
+                    gr.Markdown("⚠️ **Warning:** This will delete all your local database records, cached emails, AI memory, and Gmail tokens. It cannot be undone. You will need to re-initialize the app afterwards.")
+                    reset_btn = gr.Button("Reset Application Data", variant="stop")
+                    reset_status = gr.Textbox(label="Reset Status", interactive=False)
+                    
+                    reset_btn.click(
+                        reset_application_data,
+                        inputs=[],
+                        outputs=[reset_status],
+                        js="() => { if(!confirm('Are you sure you want to completely wipe all application data? This cannot be undone.')) { throw new Error('Reset cancelled by user'); } }"
+                    )
+
+            # ── AI Assistant Chatbot Overlay ──────────────────────────────
+            floating_btn = gr.Button("🤖", elem_id="floating-chat-btn")
+            
+            with gr.Column(elem_id="floating-chat-panel"):
                 gr.Markdown("""
     ## 🤖 AI Assistant
     *Approve drafts, ask questions, tell me about yourself — I remember everything.*
@@ -1499,6 +1596,15 @@ with gr.Blocks(title="Career Tracker") as app:
                     chat_send  = gr.Button("Send", variant="primary", elem_id="chat-send", scale=3)
                     chat_clear = gr.Button("Clear", scale=1)
 
+                # Invisible triggers for force-opening/closing the sidebar
+                open_chat_trigger = gr.Textbox(visible=False, elem_id="open-chat-trigger")
+                close_chat_trigger = gr.Textbox(visible=False, elem_id="close-chat-trigger")
+
+                # Javascript toggles
+                floating_btn.click(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.toggle('open'); }")
+                open_chat_trigger.change(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.add('open'); }")
+                close_chat_trigger.change(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.remove('open'); }")
+
                 # Wire send / submit
                 chat_send.click(chat_handler,  inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
                 chat_input.submit(chat_handler, inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
@@ -1508,11 +1614,13 @@ with gr.Blocks(title="Career Tracker") as app:
                 quick_yes.click(
                     lambda h: chat_handler("yes", h),
                     inputs=[chatbot], outputs=[chatbot, chat_input]
-                )
+                ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick yes
+                
                 quick_no.click(
                     lambda h: chat_handler("no", h),
                     inputs=[chatbot], outputs=[chatbot, chat_input]
-                )
+                ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick no
+                
                 quick_pending.click(
                     lambda h: chat_handler("show me all pending approvals with full details", h),
                     inputs=[chatbot], outputs=[chatbot, chat_input]
@@ -1530,7 +1638,6 @@ with gr.Blocks(title="Career Tracker") as app:
                         msg = f"\U0001f44b Hi! You have **{n} draft(s)** waiting for approval. Type **yes** to approve the first one, or click **Show Pending** to review all."
                     else:
                         msg = "\U0001f44b Hi! No drafts pending right now. Run the workflow to scan your inbox. Ask me anything about your applications!"
-                    # Gradio 6.x messages format
                     return [{"role": "assistant", "content": msg}]
 
                 app.load(_bot_greet, outputs=[chatbot])

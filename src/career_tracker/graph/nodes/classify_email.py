@@ -42,8 +42,24 @@ def classify_email_node(state: WorkflowState) -> dict:
 
     try:
         llm = get_structured_llm(EmailClassification)
+        
+        thread_id = current_email.get("thread_id")
+        thread_history_str = "None"
+        if thread_id:
+            try:
+                repo = EmailRepository()
+                thread_emails = repo.get_by_thread(thread_id)
+                past_emails = [e for e in thread_emails if e["id"] != current_email.get("message_id")]
+                if past_emails:
+                    history_lines = []
+                    for pe in past_emails:
+                        history_lines.append(f"--- On {pe.get('date')} {pe.get('sender')} wrote: ---\n{pe.get('body_text', '')[:1000]}")
+                    thread_history_str = "\n\n".join(history_lines)
+            except Exception as e:
+                logger.warning("node.classify_email.thread_fetch_failed", error=str(e))
 
         user_prompt = CLASSIFY_EMAIL_USER.format(
+            thread_history=thread_history_str,
             sender=current_email.get("sender", ""),
             subject=current_email.get("subject", ""),
             date=current_email.get("date", ""),

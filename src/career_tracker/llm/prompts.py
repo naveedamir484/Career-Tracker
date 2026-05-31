@@ -37,6 +37,10 @@ Return your analysis as structured JSON with:
 CLASSIFY_EMAIL_USER = """\
 Classify the following email:
 
+**Previous Thread Context:**
+{thread_history}
+
+**Current Email:**
 **From:** {sender}
 **Subject:** {subject}
 **Date:** {date}
@@ -143,6 +147,10 @@ Return your draft as structured JSON with:
 DRAFT_REPLY_USER = """\
 Draft a reply to this email:
 
+**Previous Thread Context:**
+{thread_history}
+
+**Current Email:**
 **From:** {sender}
 **Subject:** {subject}
 **Date:** {date}
