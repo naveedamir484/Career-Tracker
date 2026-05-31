@@ -40,6 +40,40 @@ def classify_email_node(state: WorkflowState) -> dict:
 
     settings = get_settings()
 
+    sender_lower = current_email.get("sender", "").lower()
+    if "noreply" in sender_lower or "no-reply" in sender_lower:
+        logger.info("node.classify_email.auto_ignore_noreply", sender=current_email.get("sender"))
+        result = EmailClassification(
+            category=EmailCategory.IGNORE,
+            confidence=1.0,
+            reasoning="Automated sender (no-reply/noreply address). Auto-ignored to prevent bounce replies."
+        )
+        try:
+            email_repo = EmailRepository()
+            email_repo.update_classification(current_email["message_id"], classification=result)
+            EventRepository().log(
+                event_type="email_classified",
+                entity_type="email",
+                entity_id=current_email["message_id"],
+                data={
+                    "category": result.category.value,
+                    "confidence": result.confidence,
+                    "reasoning": result.reasoning,
+                    "subject": current_email.get("subject", ""),
+                },
+            )
+        except Exception as e:
+            logger.error("node.classify_email.db_error", error=str(e))
+            
+        return {
+            "classification": {
+                "category": result.category.value,
+                "confidence": result.confidence,
+                "reasoning": result.reasoning,
+            },
+            "current_node": "classify_email",
+        }
+
     try:
         llm = get_structured_llm(EmailClassification)
         
