@@ -49,7 +49,12 @@ import gradio as gr
 
 def _get_db():
     from career_tracker.db.database import get_database
-    return get_database()
+    db = get_database()
+    try:
+        db.execute_write("ALTER TABLE emails ADD COLUMN status TEXT DEFAULT 'PRE-PROCESSED'")
+    except Exception:
+        pass
+    return db
 
 def _get_app_repo():
     from career_tracker.db.repositories.application_repo import ApplicationRepository
@@ -242,7 +247,233 @@ def _batch_worker(log_q):
         log_q.put(None)   # sentinel — signals generator to stop
 
 
-def run_workflow_from_inbox(history: list):
+# ── INTERACTIVE APPROVAL SESSION STATE & HELPERS ────────────────────────────
+
+_active_approval_session = {
+    "ids": [],
+    "current_index": 0,
+    "active": False
+}
+
+def _get_draft_details_for_bot(approval_id: str) -> str:
+    """Load draft payload from database and format as a clean markdown card for the bot."""
+    try:
+        db = _get_db()
+        rows = db.execute("SELECT id, payload FROM approval_queue WHERE id = ?", (approval_id,))
+        if not rows:
+            return "*(Draft not found in database)*"
+        
+        p = json.loads(rows[0]["payload"] or "{}") if isinstance(rows[0]["payload"], str) else rows[0]["payload"]
+        draft = p.get("draft", {}) if isinstance(p, dict) else {}
+        to = draft.get("to", "—")
+        subject = draft.get("subject", "—")
+        body = draft.get("body", "—")
+        
+        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{body}\n```"
+    except Exception as e:
+        return f"*(Error loading draft details: {e})*"
+
+def _send_approval_immediately(approval_id: str) -> str:
+    """Immediately dispatch the approved draft via Gmail API, record memory and events."""
+    try:
+        db = _get_db()
+        rows = db.execute("SELECT id, payload, action_type FROM approval_queue WHERE id = ?", (approval_id,))
+        if not rows:
+            return "Error: Draft not found."
+            
+        full_id = rows[0]["id"]
+        action_type = rows[0]["action_type"]
+        payload = rows[0]["payload"]
+        p = json.loads(payload or "{}") if isinstance(payload, str) else payload
+        draft = p.get("draft", {}) if isinstance(p, dict) else {}
+        
+        if not draft:
+            return "Error: Draft payload is empty."
+            
+        to = draft.get("to")
+        subject = draft.get("subject")
+        body = draft.get("body")
+        reply_to = draft.get("reply_to_message_id")
+        
+        if not to or not subject or not body:
+            return "Error: Draft is missing required fields (To, Subject, or Body)."
+            
+        # Send immediately via Gmail
+        from career_tracker.mcp_servers.gmail_server import send_email
+        send_result = send_email(
+            to=to,
+            subject=subject,
+            body=body,
+            reply_to_message_id=reply_to,
+        )
+        
+        # Save to semantic memory for context
+        try:
+            from career_tracker.memory.store import APPROVED_RESPONSES, get_memory_store
+            store = get_memory_store()
+            store.save(
+                collection=APPROVED_RESPONSES,
+                doc_id=send_result.get("message_id", reply_to or ""),
+                content=body,
+                metadata={
+                    "company": p.get("job_info", {}).get("company", "") if isinstance(p, dict) else "",
+                    "role": p.get("job_info", {}).get("role", "") if isinstance(p, dict) else "",
+                    "to": to,
+                    "subject": subject,
+                    "outcome": "sent",
+                },
+            )
+        except Exception:
+            pass
+            
+        # Log event
+        from career_tracker.db.repositories.event_repo import EventRepository
+        EventRepository().log(
+            event_type="email_sent",
+            entity_type="email",
+            entity_id=send_result.get("message_id", ""),
+            data={"to": to, "subject": subject, "reply_to": reply_to, "via": "interactive_chatbot"},
+        )
+        
+        # Update Approval Queue status to APPROVED
+        now = datetime.utcnow().isoformat()
+        db.execute_write(
+            "UPDATE approval_queue SET status='APPROVED', reviewed_at=?, reviewer_notes='Sent immediately via interactive chatbot' WHERE id=?",
+            (now, full_id)
+        )
+        
+        # Update related email status in emails table
+        db.execute_write(
+            "UPDATE emails SET status='APPROVED' WHERE id = (SELECT related_email_id FROM approval_queue WHERE id = ?)",
+            (full_id,)
+        )
+        
+        return f"Email successfully sent to `{to}`!"
+    except Exception as e:
+        return f"Failed to send email immediately: {e}"
+
+def _rewrite_draft_with_feedback(approval_id: str, feedback: str) -> str:
+    """Call LLM to update the draft body based on user feedback, updating database payload."""
+    try:
+        db = _get_db()
+        rows = db.execute("SELECT id, payload FROM approval_queue WHERE id = ?", (approval_id,))
+        if not rows:
+            return "Error: Draft not found."
+            
+        payload = rows[0]["payload"]
+        p = json.loads(payload or "{}") if isinstance(payload, str) else payload
+        draft = p.get("draft", {}) if isinstance(p, dict) else {}
+        to = draft.get("to", "—")
+        subject = draft.get("subject", "—")
+        body = draft.get("body", "—")
+        
+        settings = _get_settings()
+        system_prompt = f"""\
+You are an expert career assistant. The user wants to edit an email drafted to a recruiter/employer.
+Rewrite the email body based strictly on their feedback. Maintain a highly professional, polite, and engaging tone.
+
+CURRENT EMAIL DETAILS:
+To: {to}
+Subject: {subject}
+
+CURRENT EMAIL BODY:
+{body}
+
+USER FEEDBACK:
+{feedback}
+
+Output ONLY the rewritten email body. Do not include any introductory or concluding text, no subject line, no markdown backticks around the text unless it is part of the email body itself.
+"""
+        
+        from openai import OpenAI
+        client = OpenAI(
+            api_key=settings.openai_api_key,
+            base_url=settings.openai_api_base or "https://api.openai.com/v1",
+        )
+        resp = client.chat.completions.create(
+            model=settings.llm_model or "gpt-4o-mini",
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": feedback}
+            ],
+            max_tokens=600,
+            temperature=0.3,
+        )
+        new_body = resp.choices[0].message.content or ""
+        new_body = new_body.strip()
+        
+        # Clean any accidental enclosing markdown backticks from the LLM
+        if new_body.startswith("```") and new_body.endswith("```"):
+            lines = new_body.splitlines()
+            if len(lines) > 2:
+                new_body = "\n".join(lines[1:-1]).strip()
+        
+        # Update the payload with the new body
+        draft["body"] = new_body
+        p["draft"] = draft
+        
+        db.execute_write(
+            "UPDATE approval_queue SET payload=? WHERE id=?",
+            (json.dumps(p), approval_id)
+        )
+        
+        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{new_body}\n```"
+    except Exception as e:
+        return f"*(Failed to rewrite draft: {e})*\n\n**Email Body:**\n```\n{body}\n```"
+
+def start_interactive_approval_session(history: list, selected_ids_str: str):
+    """Start guided chatbot review and approvals for the selected checkboxes."""
+    global _active_approval_session
+    history = list(history or [])
+    
+    if not selected_ids_str or not selected_ids_str.strip():
+        history.append({
+            "role": "assistant",
+            "content": "⚠️ **Please select at least one draft checkbox in the Approvals table first.**"
+        })
+        yield history, str(time.time())
+        return
+
+    # Parse short IDs from comma-separated string
+    short_ids = [s.strip() for s in selected_ids_str.split(",") if s.strip()]
+    full_ids = []
+    
+    db = _get_db()
+    for s_id in short_ids:
+        rows = db.execute("SELECT id FROM approval_queue WHERE id LIKE ? AND status='PENDING_APPROVAL'", (f"{s_id}%",))
+        if rows:
+            full_ids.append(rows[0]["id"])
+            
+    if not full_ids:
+        history.append({
+            "role": "assistant",
+            "content": "⚠️ **No matching pending drafts found for the selected items.**"
+        })
+        yield history, str(time.time())
+        return
+
+    # Initialize the session state
+    _active_approval_session = {
+        "ids": full_ids,
+        "current_index": 0,
+        "active": True
+    }
+    
+    # Load first draft details
+    first_id = full_ids[0]
+    draft_details = _get_draft_details_for_bot(first_id)
+    
+    msg = f"🤖 **Interactive Approval Session Started**\n\nYou have selected **{len(full_ids)} draft(s)** to review. Let's look at the first one:\n\n---\n{draft_details}\n---\n\n*Would you like to **approve** this (type 'yes'), **edit** it (type feedback below), or **skip** it (type 'skip')?*"
+    
+    history.append({
+        "role": "assistant",
+        "content": msg
+    })
+    
+    yield history, str(time.time())
+
+
+def run_workflow_from_inbox(history: list, category_filter: str = "ALL", limit: int = 50):
     """Gradio generator: starts batch worker thread, streams log lines to Chatbot,
     opens the chatbot panel, and automatically refreshes the Inbox tab when complete.
     """
@@ -296,7 +527,7 @@ def run_workflow_from_inbox(history: list):
                     
                     # Try to fetch fresh emails automatically
                     try:
-                        html, status = load_emails("ALL", 50)
+                        html, status = load_emails(category_filter, int(limit))
                     except Exception as e:
                         html, status = f"<p style='color:red;'>Error reloading emails: {e}</p>", f"Error: {e}"
                         
@@ -333,7 +564,7 @@ def run_workflow_from_inbox(history: list):
 
 import html as _html
 
-def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[str] | None = None, target_elem_id: str | None = None) -> str:
+def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[str] | None = None, target_elem_id: str | None = None, checkboxes: bool = False) -> str:
     """Build a styled HTML table string from headers and rows.
     
     If row_ids and target_elem_id are provided, rows become clickable.
@@ -350,6 +581,10 @@ def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[s
         '<table style="width:100%; border-collapse:collapse; font-size:13px;">',
         '<thead><tr>',
     ]
+    
+    if checkboxes and clickable:
+        lines.append('<th style="position:sticky;top:0;background:#1e293b;color:#e2e8f0;padding:8px 10px;text-align:center;border-bottom:2px solid #475569;width:30px;"><input type="checkbox" onclick="event.stopPropagation(); (function(master){ var cbs=document.querySelectorAll(\'.approval-row-checkbox\'); cbs.forEach(function(cb){cb.checked=master.checked;}); (function(){ var checked = Array.from(document.querySelectorAll(\'.approval-row-checkbox:checked\')).map(cb => cb.value); var el = document.querySelector(\'#approval-selected-ids textarea, #approval-selected-ids input\'); if(el) { el.value = checked.join(\',\\n\'); el.dispatchEvent(new Event(\'input\', {bubbles: true})); el.dispatchEvent(new Event(\'change\', {bubbles: true})); } })(); })(this)" style="cursor:pointer;" /></th>')
+        
     for h in headers:
         lines.append(f'<th style="position:sticky;top:0;background:#1e293b;color:#e2e8f0;padding:8px 10px;text-align:left;border-bottom:2px solid #475569;white-space:nowrap;">{_html.escape(str(h))}</th>')
     lines.append('</tr></thead><tbody>')
@@ -382,6 +617,11 @@ def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[s
             onclick = ""
             
         lines.append(f'<tr data-table-target="{target_elem_id if clickable else ""}" style="background:{bg};{cursor}" {hover} {onclick}>')
+        
+        if checkboxes and clickable and i < len(row_ids):
+            rid = _html.escape(str(row_ids[i]))
+            lines.append('<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;width:30px;text-align:center;"><input type="checkbox" class="approval-row-checkbox" value="' + rid + '" onclick="event.stopPropagation(); (function(){ var checked = Array.from(document.querySelectorAll(\'.approval-row-checkbox:checked\')).map(cb => cb.value); var el = document.querySelector(\'#approval-selected-ids textarea, #approval-selected-ids input\'); if(el) { el.value = checked.join(\',\'); el.dispatchEvent(new Event(\'input\', {bubbles: true})); el.dispatchEvent(new Event(\'change\', {bubbles: true})); } })();" style="cursor:pointer;" /></td>')
+            
         for cell in row:
             lines.append(f'<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{_html.escape(str(cell))}</td>')
         lines.append('</tr>')
@@ -447,7 +687,7 @@ def load_approvals(status_filter: str = "PENDING_APPROVAL"):
             ])
             row_ids.append(r["id"][:8])
 
-        html = _build_html_table(["ID", "Status", "Type", "To", "Subject", "Preview", "Created"], table_rows, row_ids=row_ids, target_elem_id="approval-hidden-id")
+        html = _build_html_table(["ID", "Status", "Type", "To", "Subject", "Preview", "Created"], table_rows, row_ids=row_ids, target_elem_id="approval-hidden-id", checkboxes=True)
         return html, f"{len(table_rows)} approval(s) found"
     except Exception as e:
         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
@@ -522,6 +762,12 @@ def _review_action(selected_val: str, decision: str, notes: str):
         db.execute_write(
             "UPDATE approval_queue SET status=?, reviewer_notes=?, reviewed_at=? WHERE id=?",
             (decision, notes or None, now, full_id)
+        )
+        
+        # Update related email status in emails table
+        db.execute_write(
+            "UPDATE emails SET status = ? WHERE id = (SELECT related_email_id FROM approval_queue WHERE id = ?)",
+            (decision, full_id)
         )
 
         _get_event_repo().log(
@@ -663,6 +909,7 @@ def load_emails(category_filter: str = "ALL", limit: int = 50):
         row_ids = []
         for r in rows:
             full_id = str(r.get("id", ""))
+            status = r.get("status") or "PRE-PROCESSED"
                 
             table_rows.append([
                 _format_ist(r.get("date") or ""),
@@ -670,10 +917,11 @@ def load_emails(category_filter: str = "ALL", limit: int = 50):
                 r.get("subject", "—")[:60],
                 r.get("category") or "—",
                 f"{(r.get('classification_confidence') or 0):.0%}",
+                status,
             ])
             row_ids.append(full_id)
 
-        html = _build_html_table(["Date", "From", "Subject", "Category", "Confidence"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id")
+        html = _build_html_table(["Date", "From", "Subject", "Category", "Confidence", "Status"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id")
         return html, f"{len(table_rows)} email(s)"
     except Exception as e:
         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
@@ -682,14 +930,14 @@ def load_email_detail_by_id(selected_val: str):
     """Show full email details by ID."""
     print(f"DEBUG: load_email_detail_by_id triggered with value: '{selected_val}'")
     if not selected_val or not selected_val.strip():
-        return "<p style='color:#94a3b8; font-style:italic;'>Click a row in the table above to see full details.</p>"
+        return "<p style='color:#94a3b8; font-style:italic;'>Click a row in the table above to see full details.</p>", gr.skip()
 
     email_id = selected_val.strip()
     try:
         db = _get_db()
         rows = db.execute("SELECT * FROM emails WHERE id = ?", (email_id,))
         if not rows:
-            return f"No email found with ID '{email_id}'."
+            return f"No email found with ID '{email_id}'.", gr.skip()
         r = rows[0]
 
         body_html = r.get("body_html")
@@ -732,9 +980,9 @@ def load_email_detail_by_id(selected_val: str):
             <iframe srcdoc="{iframe_src}" style="width: 100%; height: 600px; border: none; background: #ffffff; border-radius: 4px;"></iframe>
         </div>
         """
-        return html_str
+        return html_str, r.get("status") or "PRE-PROCESSED"
     except Exception as e:
-        return f"<p style='color:red;'>Error loading email: {e}</p>"
+        return f"<p style='color:red;'>Error loading email: {e}</p>", gr.skip()
 
 def sync_and_load_emails(category_filter: str = "ALL", limit: int = 50, lookback_hours: int = None):
     """Sync emails from Gmail to local DB, then load them."""
@@ -1229,6 +1477,68 @@ def chat_handler(message: str, history: list):
 
     msg = message.strip()
 
+    # Intercept for active interactive approvals session
+    global _active_approval_session
+    if _active_approval_session.get("active"):
+        msg_lower = msg.lower()
+        curr_index = _active_approval_session["current_index"]
+        ids = _active_approval_session["ids"]
+        
+        if curr_index < len(ids):
+            current_id = ids[curr_index]
+            
+            # 1. Skip current draft
+            if msg_lower in ("skip", "next", "skip this"):
+                _active_approval_session["current_index"] += 1
+                new_index = _active_approval_session["current_index"]
+                if new_index < len(ids):
+                    next_id = ids[new_index]
+                    next_details = _get_draft_details_for_bot(next_id)
+                    reply = f"⏭️ Skipped draft `{current_id[:8]}`.\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
+                else:
+                    _active_approval_session["active"] = False
+                    reply = f"⏭️ Skipped draft `{current_id[:8]}`.\n\n🎉 **Interactive Review Completed!** All selected drafts have been processed."
+                
+                new_history = list(history or []) + [
+                    {"role": "user", "content": msg},
+                    {"role": "assistant", "content": reply}
+                ]
+                return new_history, ""
+                
+            # 2. Approve & Send immediately
+            elif any(word in msg_lower for word in ("yes", "approve", "looks good", "send", "ok", "send it", "looks great")):
+                send_result = _send_approval_immediately(current_id)
+                
+                _active_approval_session["current_index"] += 1
+                new_index = _active_approval_session["current_index"]
+                
+                status_msg = f"🚀 **Sent immediately!** {send_result}"
+                
+                if new_index < len(ids):
+                    next_id = ids[new_index]
+                    next_details = _get_draft_details_for_bot(next_id)
+                    reply = f"{status_msg}\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
+                else:
+                    _active_approval_session["active"] = False
+                    reply = f"{status_msg}\n\n🎉 **Interactive Review Completed!** All selected drafts have been sent and processed."
+                
+                new_history = list(history or []) + [
+                    {"role": "user", "content": msg},
+                    {"role": "assistant", "content": reply}
+                ]
+                return new_history, ""
+                
+            # 3. Edit draft via LLM feedback
+            else:
+                rewritten_draft = _rewrite_draft_with_feedback(current_id, msg)
+                reply = f"✍️ **Draft Updated with your feedback:**\n\n---\n{rewritten_draft}\n---\n\n*Does this look good now? You can say **yes** to send it, type more feedback to edit, or **skip**.*"
+                
+                new_history = list(history or []) + [
+                    {"role": "user", "content": msg},
+                    {"role": "assistant", "content": reply}
+                ]
+                return new_history, ""
+
     # ── Load context ─────────────────────────────────────────────────────────
     memory   = _load_chat_memory()
     pending  = _pending_approvals_summary()
@@ -1466,17 +1776,13 @@ with gr.Blocks(title="Career Tracker") as app:
 
                 # Hidden textbox and button that receive the clicked row ID via JS
                 approval_id_input = gr.Textbox(value="", elem_id="approval-hidden-id", elem_classes="hidden-textbox")
+                approval_selected_ids = gr.Textbox(value="", elem_id="approval-selected-ids", elem_classes="hidden-textbox")
                 approval_hidden_btn = gr.Button("Hidden", elem_id="approval-hidden-btn", elem_classes="hidden-textbox")
                 approval_detail = gr.Markdown("*Click a row in the table above to preview.*")
 
                 with gr.Row():
-                    notes_input       = gr.Textbox(label="Notes (optional)")
-
-                with gr.Row():
-                    approve_btn = gr.Button("Approve & Queue Send", variant="primary", elem_id="approve-btn")
+                    interactive_send_btn = gr.Button("🚀 Interactive Send Selected", variant="primary", elem_id="run-btn")
                     reject_btn  = gr.Button("Reject", variant="stop", elem_id="reject-btn")
-
-                action_status = gr.Textbox(label="Result", interactive=False)
 
                 def refresh_approvals_fn(status):
                     html, msg = load_approvals(status)
@@ -1493,25 +1799,15 @@ with gr.Blocks(title="Career Tracker") as app:
                 )
 
                 # Wrap action so table reloads with current filter
-                def approve_wrapper(short_id, notes, status):
-                    _, msg = approve_action(short_id, notes)
+                def reject_wrapper(short_id, status):
+                    _, msg = reject_action(short_id, "")
                     html, tmsg = load_approvals(status)
-                    return html, f"{msg}\n{tmsg}"
-                    
-                def reject_wrapper(short_id, notes, status):
-                    _, msg = reject_action(short_id, notes)
-                    html, tmsg = load_approvals(status)
-                    return html, f"{msg}\n{tmsg}"
+                    return html, f"{msg} | {tmsg}"
 
-                approve_btn.click(
-                    approve_wrapper,
-                    inputs=[approval_id_input, notes_input, approval_status_filter],
-                    outputs=[approvals_table, action_status]
-                )
                 reject_btn.click(
                     reject_wrapper,
-                    inputs=[approval_id_input, notes_input, approval_status_filter],
-                    outputs=[approvals_table, action_status]
+                    inputs=[approval_id_input, approval_status_filter],
+                    outputs=[approvals_table, approvals_status]
                 )
 
             # ── APPLICATIONS ─────────────────────────────────────────────────
@@ -1563,6 +1859,11 @@ with gr.Blocks(title="Career Tracker") as app:
                 # Hidden textbox and button that receive the clicked row ID via JS
                 email_id_input = gr.Textbox(value="", elem_id="email-hidden-id", elem_classes="hidden-textbox")
                 email_hidden_btn = gr.Button("Hidden", elem_id="email-hidden-btn", elem_classes="hidden-textbox")
+                
+                with gr.Row():
+                    manual_status_dropdown = gr.Dropdown(choices=["PRE-PROCESSED", "APPROVED", "REJECTED"], value="PRE-PROCESSED", label="Manually Change Selected Email Status", scale=3)
+                    update_status_btn = gr.Button("✏️ Update Status", scale=1, variant="secondary")
+
                 email_detail = gr.HTML("<p style='color:#94a3b8; font-style:italic;'>Click a row in the table above to see full details.</p>")
 
                 def refresh_emails(cat, lim):
@@ -1578,11 +1879,30 @@ with gr.Blocks(title="Career Tracker") as app:
                 email_limit.change(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
                 tab_emails.select(lambda: load_emails(), outputs=[emails_table, emails_status])
 
+                def manually_update_email_status(email_id, new_status, cat, lim):
+                    if not email_id or not email_id.strip():
+                        html, msg = load_emails(cat, int(lim))
+                        return html, "Please select an email row first."
+                    try:
+                        db = _get_db()
+                        db.execute_write("UPDATE emails SET status = ? WHERE id = ?", (new_status, email_id.strip()))
+                        html, msg = load_emails(cat, int(lim))
+                        return html, f"Status manually updated to '{new_status}'! " + msg
+                    except Exception as e:
+                        html, msg = load_emails(cat, int(lim))
+                        return html, f"Error updating status: {e}. " + msg
+
+                update_status_btn.click(
+                    manually_update_email_status,
+                    inputs=[email_id_input, manual_status_dropdown, cat_filter, email_limit],
+                    outputs=[emails_table, emails_status]
+                )
+
                 # Use the hidden button click as the primary trigger since Textbox programmatic changes can be ignored
                 email_hidden_btn.click(
                     load_email_detail_by_id,
                     inputs=[email_id_input],
-                    outputs=[email_detail]
+                    outputs=[email_detail, manual_status_dropdown]
                 )
 
             # ── SETTINGS ─────────────────────────────────────────────────────
@@ -1780,8 +2100,15 @@ with gr.Blocks(title="Career Tracker") as app:
         # Wire Run Workflow button in Inbox to our generator
         run_workflow_btn.click(
             run_workflow_from_inbox,
-            inputs=[chatbot],
+            inputs=[chatbot, cat_filter, email_limit],
             outputs=[chatbot, open_chat_trigger, emails_table, emails_status]
+        )
+
+        # Wire Interactive Send Selected button in Approvals to session starter
+        interactive_send_btn.click(
+            start_interactive_approval_session,
+            inputs=[chatbot, approval_selected_ids],
+            outputs=[chatbot, open_chat_trigger]
         )
 
         # Greet user on load with pending count
