@@ -76,8 +76,591 @@ def _get_settings():
 # DASHBOARD
 # ════════════════════════════════════════════════════════════════════════════
 
+
+# ── Custom urgency rules ─────────────────────────────────────────────────────
+_URGENCY_RULES = [
+    {"id": "no_reply_critical",  "label": "CRITICAL", "badge_color": "#ef4444", "trigger_days": 3,  "source": "email"},
+    {"id": "no_reply_high",      "label": "HIGH",     "badge_color": "#f97316", "trigger_days": 1,  "source": "email"},
+    {"id": "draft_pending",      "label": "HIGH",     "badge_color": "#f97316", "trigger_days": 1,  "source": "approval"},
+    {"id": "stale_preprocessed", "label": "MEDIUM",   "badge_color": "#eab308", "trigger_days": 7,  "source": "email"},
+    {"id": "silent_application", "label": "LOW",      "badge_color": "#64748b", "trigger_days": 14, "source": "application"},
+]
+_PRIORITY_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3}
+
+
+def _days_old(date_str) -> float:
+    """Return how many days ago a date string was."""
+    if not date_str:
+        return 0.0
+    try:
+        dt = datetime.fromisoformat(str(date_str).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - dt).total_seconds() / 86400
+    except Exception:
+        return 0.0
+
+
+def load_action_items():
+    """Build priority action queue HTML and count."""
+    import html as _h
+    try:
+        db = _get_db()
+        items = []
+
+        # Rule 1+2: Recruiter / job emails awaiting reply
+        # Broad category match — covers all actionable inbound email types
+        RECRUITER_CATS = (
+            "JOB_OPPORTUNITY", "RECRUITER_OUTREACH", "INTERVIEW_REQUEST",
+            "APPLY_JOB", "INTERVIEW_INVITATION", "OFFER",
+        )
+        cats_sql = ",".join("'" + c + "'" for c in RECRUITER_CATS)
+        unanswered = db.execute(
+            "SELECT e.id, e.sender, e.subject, e.date, e.category, e.status, "
+            "r.name as recruiter_name, r.company "
+            "FROM emails e "
+            "LEFT JOIN recruiters r ON e.recruiter_id = r.id "
+            "WHERE e.category IN (" + cats_sql + ") "
+            "  AND (e.status IS NULL OR e.status NOT IN ('APPROVED','REJECTED')) "
+            "ORDER BY e.date ASC"
+        )
+        for row in unanswered:
+            age = _days_old(row.get("date"))
+            if age >= 1:
+                rule = next(r for r in _URGENCY_RULES if r["id"] == "no_reply_critical")
+            elif age >= 0.25:   # 6 hours
+                rule = next(r for r in _URGENCY_RULES if r["id"] == "no_reply_high")
+            else:
+                continue
+            items.append({
+                "priority": rule["label"], "color": rule["badge_color"],
+                "title": "Awaiting reply: " + (row.get("subject") or "(no subject)"),
+                "detail": "From " + (row.get("recruiter_name") or row.get("sender","?")) + (" at " + row.get("company") if row.get("company") else "") + " — " + f"{age*24:.0f}h ago" if age < 1 else f"{age:.1f}d ago",
+                "action": "Draft a reply via the Approvals tab",
+                "age_days": age,
+            })
+
+        # Rule 3: Drafts stuck pending > 1 day
+        pending_drafts = db.execute(
+            "SELECT aq.id, aq.created_at, e.subject "
+            "FROM approval_queue aq "
+            "LEFT JOIN emails e ON aq.related_email_id = e.id "
+            "WHERE aq.status = 'PENDING_APPROVAL' ORDER BY aq.created_at ASC"
+        )
+        for row in pending_drafts:
+            age = _days_old(row.get("created_at"))
+            if age >= 0.25:   # trigger after 6 hours
+                rule = next(r for r in _URGENCY_RULES if r["id"] == "draft_pending")
+                age_label = f"{age*24:.0f}h" if age < 1 else f"{age:.1f}d"
+                items.append({
+                    "priority": rule["label"], "color": rule["badge_color"],
+                    "title": "Pending approval: " + (row.get("subject") or "?"),
+                    "detail": f"Draft created {age_label} ago — not yet sent",
+                    "action": "Review and send in Approvals tab",
+                    "age_days": age,
+                })
+
+        # Rule 4: Stale pre-processed emails > 7 days
+        stale_pre = db.execute(
+            "SELECT id, sender, subject, date FROM emails "
+            "WHERE (status='PRE-PROCESSED' OR status IS NULL) AND date IS NOT NULL "
+            "ORDER BY date ASC LIMIT 30"
+        )
+        for row in stale_pre:
+            age = _days_old(row.get("date"))
+            if age >= 0.5:   # 12 hours
+                rule = next(r for r in _URGENCY_RULES if r["id"] == "stale_preprocessed")
+                age_label = f"{age*24:.0f}h" if age < 1 else f"{age:.1f}d"
+                items.append({
+                    "priority": rule["label"], "color": rule["badge_color"],
+                    "title": "Unprocessed: " + (row.get("subject") or "(no subject)"),
+                    "detail": "From " + (row.get("sender","?")) + " — sitting for " + age_label,
+                    "action": "Run workflow or manually review in Inbox",
+                    "age_days": age,
+                })
+
+        # Rule 5: Silent applications > 14 days
+        silent_apps = db.execute(
+            "SELECT id, company, role, status, updated_at, created_at "
+            "FROM applications "
+            "WHERE status NOT IN ('REJECTED','OFFER','WITHDRAWN','HIRED') "
+            "ORDER BY COALESCE(updated_at, created_at) ASC LIMIT 30"
+        )
+        for row in silent_apps:
+            age = _days_old(row.get("updated_at") or row.get("created_at"))
+            if age >= 3:   # lowered from 14 to 3 days
+                rule = next(r for r in _URGENCY_RULES if r["id"] == "silent_application")
+                age_label = f"{age:.1f}d"
+                items.append({
+                    "priority": rule["label"], "color": rule["badge_color"],
+                    "title": (row.get("role","?")) + " at " + (row.get("company","?")),
+                    "detail": "Status: " + (row.get("status","?")) + " — no activity for " + age_label,
+                    "action": "Follow up or update status in Applications",
+                    "age_days": age,
+                })
+
+        items.sort(key=lambda x: (_PRIORITY_ORDER.get(x["priority"], 9), -x.get("age_days", 0)))
+
+        if not items:
+            return "<div style='padding:28px;text-align:center;color:#64748b;font-size:0.95em;'>No action items — you are all caught up.</div>", 0
+
+        cards = ""
+        for item in items:
+            col = item["color"]
+            cards += (
+                "<div style='display:flex;align-items:flex-start;gap:14px;padding:13px 16px;"
+                "margin-bottom:9px;background:rgba(255,255,255,0.03);"
+                "border:1px solid rgba(255,255,255,0.07);border-left:4px solid " + col + ";border-radius:8px;'>"
+                "<div style='min-width:76px;padding-top:2px;text-align:center;'>"
+                "<span style='display:inline-block;padding:3px 9px;border-radius:20px;font-size:0.7em;"
+                "font-weight:700;letter-spacing:0.05em;text-transform:uppercase;"
+                "background:" + col + "22;color:" + col + ";border:1px solid " + col + "55;'>"
+                + _h.escape(item["priority"]) + "</span></div>"
+                "<div style='flex:1;min-width:0;'>"
+                "<div style='font-weight:600;font-size:0.92em;color:var(--body-text-color,#e2e8f0);"
+                "margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'>"
+                + _h.escape(item["title"]) + "</div>"
+                "<div style='font-size:0.8em;color:#94a3b8;margin-bottom:4px;'>" + _h.escape(item["detail"]) + "</div>"
+                "<div style='font-size:0.78em;color:#38bdf8;'>" + _h.escape(item["action"]) + "</div>"
+                "</div>"
+                "<div style='min-width:48px;text-align:right;font-size:0.76em;color:#64748b;white-space:nowrap;'>"
+                + f"{item.get('age_days',0):.0f}d ago" + "</div></div>"
+            )
+        return cards, len(items)
+
+    except Exception as exc:
+        import html as _h2
+        return "<p style='color:#ef4444;'>Error: " + _h2.escape(str(exc)) + "</p>", 0
+
+
+def load_recruiter_threads(company_filter: str = "ALL", search_q: str = ""):
+    """Return (sidebar_html, companies_list) for recruiter thread sidebar."""
+    import html as _h
+    try:
+        db = _get_db()
+
+        # Primary: linked recruiter records
+        linked = db.execute(
+            "SELECT r.id as id, r.name as name, r.email as email, r.company as company, "
+            "r.sentiment as sentiment, "
+            "COUNT(e.id) as email_count, MAX(e.date) as latest_email, "
+            "'recruiter' as source_type "
+            "FROM recruiters r LEFT JOIN emails e ON e.recruiter_id = r.id "
+            "GROUP BY r.id"
+        )
+
+        # Fallback: emails with NULL recruiter_id — group by sender
+        unlinked = db.execute(
+            "SELECT NULL as id, sender as name, sender as email, NULL as company, "
+            "NULL as sentiment, "
+            "COUNT(*) as email_count, MAX(date) as latest_email, "
+            "'sender' as source_type "
+            "FROM emails WHERE recruiter_id IS NULL AND sender IS NOT NULL "
+            "GROUP BY sender "
+            "ORDER BY MAX(date) DESC LIMIT 50"
+        )
+
+        # Merge: prefer linked, add unlinked senders not already covered
+        linked_emails = set((r.get("email") or "").lower() for r in linked)
+        all_threads = list(linked)
+        for u in unlinked:
+            sender_lc = (u.get("email") or "").lower()
+            if sender_lc not in linked_emails:
+                all_threads.append(u)
+
+        # Sort by latest email
+        all_threads.sort(key=lambda r: r.get("latest_email") or "", reverse=True)
+
+        companies = sorted(set(r.get("company") or "Unknown" for r in all_threads if r.get("company")))
+        companies_all = ["ALL"] + companies
+
+        if company_filter and company_filter != "ALL":
+            all_threads = [r for r in all_threads if (r.get("company") or "Unknown") == company_filter]
+        if search_q and search_q.strip():
+            sq = search_q.strip().lower()
+            all_threads = [r for r in all_threads
+                           if sq in (r.get("name") or "").lower()
+                           or sq in (r.get("email") or "").lower()
+                           or sq in (r.get("company") or "").lower()]
+
+        recruiters = all_threads
+
+        if not recruiters:
+            return "<p style='color:#94a3b8;padding:16px;'>No recruiter threads found.</p>", companies_all
+
+
+        parts = []
+        for rec in recruiters:
+            # For linked recruiters use id; for unlinked senders extract pure email
+            raw_id = rec.get("id") or ""
+            if not raw_id:
+                # Extract email address from "Name <email@domain>" format
+                sender_raw = rec.get("email") or rec.get("name") or ""
+                import re as _re
+                m = _re.search(r'[\w.+-]+@[\w.-]+', sender_raw)
+                raw_id = m.group(0) if m else sender_raw
+            # Escape for safe use in both HTML attributes and JS
+            rec_id = _h.escape(raw_id, quote=True)
+            name = _h.escape(rec.get("name") or "Unknown")
+            company = _h.escape(rec.get("company") or "")
+            cnt = rec.get("email_count", 0)
+            sentiment = (rec.get("sentiment") or "neutral").lower()
+            sent_col = {"positive": "#22c55e", "negative": "#ef4444"}.get(sentiment, "#64748b")
+            age = _days_old(rec.get("latest_email"))
+            age_str = f"{age:.0f}d ago" if age > 0 else "today"
+            parts.append(
+                '<div class="recruiter-thread-card" data-rec-id="' + rec_id + '"'
+
+                " onclick=\"(function(el){"
+                "try{"
+                "document.querySelectorAll('.recruiter-thread-card').forEach(function(c){c.style.borderColor='rgba(255,255,255,0.07)';});"
+                "el.style.borderColor='#38bdf8';"
+                "var rid=el.getAttribute('data-rec-id');"
+                "var inp=document.querySelector('#action-rec-id textarea,#action-rec-id input');"
+                "if(inp){inp.value=rid;"
+                "inp.dispatchEvent(new Event('input',{bubbles:true}));"
+                "inp.dispatchEvent(new Event('change',{bubbles:true}));}"
+                "setTimeout(function(){var btn=document.querySelector('#action-rec-btn button');"
+                "if(btn) btn.click();},50);"
+                "}catch(e){console.error('Thread click err:',e);}"
+                "})(this)\""
+                " style='padding:13px 15px;margin-bottom:7px;cursor:pointer;"
+                "background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);"
+                "border-radius:8px;transition:border-color 0.15s;'>"
+                "<div style='display:flex;justify-content:space-between;align-items:flex-start;'>"
+                "<div style='font-weight:600;font-size:0.9em;color:var(--body-text-color,#e2e8f0);'>" + name + "</div>"
+                "<span style='font-size:0.73em;color:#64748b;'>" + age_str + "</span></div>"
+                "<div style='font-size:0.78em;color:#94a3b8;margin-top:2px;'>" + company + "</div>"
+                "<div style='display:flex;gap:7px;align-items:center;margin-top:6px;'>"
+                "<span style='font-size:0.73em;background:rgba(56,189,248,0.1);color:#38bdf8;padding:2px 8px;border-radius:12px;'>" + str(cnt) + " emails</span>"
+                "<span style='font-size:0.73em;color:" + sent_col + ";'>&#9679; " + sentiment + "</span>"
+                "</div></div>"
+            )
+
+
+        return "".join(parts), companies_all
+    except Exception as exc:
+        import html as _h2
+        return "<p style='color:#ef4444;'>Error: " + _h2.escape(str(exc)) + "</p>", ["ALL"]
+
+
+def load_thread_detail(recruiter_id: str):
+    """Load full conversation thread for a recruiter as HTML.
+    recruiter_id can be a UUID (from recruiters table) or a sender email address.
+    """
+    import html as _h
+    if not recruiter_id or not recruiter_id.strip():
+        return "<p style='color:#94a3b8;padding:20px;'>Select a recruiter on the left to view their thread.</p>"
+    try:
+        db = _get_db()
+        rid = recruiter_id.strip()
+
+        # Try recruiter record lookup first
+        rec_rows = db.execute("SELECT * FROM recruiters WHERE id = ?", (rid,))
+
+        if rec_rows:
+            rec = rec_rows[0]
+            emails = db.execute(
+                "SELECT e.id, e.subject, e.sender, e.recipient, e.date, e.body_text, e.body_html, "
+                "e.category, e.status, e.classification_reasoning, "
+                "aq.id as draft_id, aq.payload as draft_payload, aq.status as draft_status "
+                "FROM emails e "
+                "LEFT JOIN approval_queue aq ON aq.related_email_id = e.id "
+                "WHERE e.recruiter_id = ? ORDER BY e.date ASC",
+                (rid,)
+            )
+            name = _h.escape(rec.get("name") or "Unknown Recruiter")
+            company = _h.escape(rec.get("company") or "Unknown Company")
+            email_addr = _h.escape(rec.get("email") or "")
+            sentiment = (rec.get("sentiment") or "neutral").lower()
+            sent_col = {"positive": "#22c55e", "negative": "#ef4444"}.get(sentiment, "#94a3b8")
+        else:
+            # Fallback: treat rid as a sender email address (may be just email, DB has "Name <email>")
+            emails = db.execute(
+                "SELECT e.id, e.subject, e.sender, e.recipient, e.date, e.body_text, e.body_html, "
+                "e.category, e.status, e.classification_reasoning, "
+                "aq.id as draft_id, aq.payload as draft_payload, aq.status as draft_status "
+                "FROM emails e "
+                "LEFT JOIN approval_queue aq ON aq.related_email_id = e.id "
+                "WHERE e.sender LIKE ? ORDER BY e.date ASC",
+                ("%" + rid + "%",)
+
+            )
+            name = _h.escape(rid)
+            company = ""
+            email_addr = _h.escape(rid)
+            sentiment = "neutral"
+            sent_col = "#94a3b8"
+
+
+
+        html_out = (
+            "<div style='padding-bottom:8px;'>"
+            "<div style='padding:16px 18px;margin-bottom:14px;"
+            "background:linear-gradient(135deg,rgba(56,189,248,0.07),rgba(139,92,246,0.07));"
+            "border:1px solid rgba(56,189,248,0.18);border-radius:10px;'>"
+            "<div style='display:flex;justify-content:space-between;align-items:flex-start;'>"
+            "<div>"
+            "<div style='font-size:1.05em;font-weight:700;color:var(--body-text-color,#e2e8f0);'>" + name + "</div>"
+            "<div style='font-size:0.82em;color:#94a3b8;margin-top:3px;'>" + company + " &middot; " + email_addr + "</div>"
+            "</div>"
+            "<div style='text-align:right;'>"
+            "<div style='font-size:0.8em;color:" + sent_col + ";font-weight:600;'>&#9679; " + sentiment + "</div>"
+            "<div style='font-size:0.73em;color:#64748b;margin-top:4px;'>" + str(len(emails)) + " messages</div>"
+            "</div></div></div>"
+        )
+
+        if not emails:
+            html_out += "<p style='color:#94a3b8;padding:12px;'>No emails found for this recruiter.</p>"
+        else:
+            for em in emails:
+                # Heuristic direction: if the sender looks like the recruiter's address it's inbound
+                sender_lc = (em.get("sender") or "").lower()
+                is_inbound = rid.lower() in sender_lc if rid else True
+                dir_col = "#38bdf8" if is_inbound else "#a78bfa"
+                dir_label = "Received" if is_inbound else "Sent"
+                dir_align = "flex-start" if is_inbound else "flex-end"
+                dir_bg = "rgba(56,189,248,0.05)" if is_inbound else "rgba(167,139,250,0.05)"
+                dir_border = "rgba(56,189,248,0.18)" if is_inbound else "rgba(167,139,250,0.18)"
+
+                subj = _h.escape(em.get("subject") or "(no subject)")
+                date_str = _format_ist(em.get("date") or "")
+                category = _h.escape(em.get("category") or "")
+                body = em.get("body_text") or ""
+                # If body_text is useless, extract readable text from body_html
+                if not body.strip() or body.strip().lower() in ("please enable html", ""):
+                    html_body = em.get("body_html") or ""
+                    if html_body:
+                        import re as _re
+                        # Strip tags, decode entities, collapse whitespace
+                        text = _re.sub(r'<style[^>]*>.*?</style>', '', html_body, flags=_re.DOTALL|_re.IGNORECASE)
+                        text = _re.sub(r'<script[^>]*>.*?</script>', '', text, flags=_re.DOTALL|_re.IGNORECASE)
+                        text = _re.sub(r'<[^>]+>', ' ', text)
+                        text = _h.unescape(text)
+                        text = _re.sub(r'[ \t]+', ' ', text)
+                        text = _re.sub(r'\n\s*\n', '\n\n', text)
+                        body = text.strip()
+                if len(body) > 900:
+                    body = body[:880] + "\n\n[...truncated — see Inbox for full email]"
+                body_esc = _h.escape(body) if body.strip() else "<em style='color:#64748b;'>(no body)</em>"
+
+                draft_badge = ""
+                if em.get("draft_id"):
+                    ds = em.get("draft_status") or "PENDING"
+                    dc = "#22c55e" if ds == "APPROVED" else "#f97316"
+                    draft_badge = ("<span style='font-size:0.7em;padding:2px 8px;border-radius:12px;"
+                                   "background:" + dc + "22;color:" + dc + ";border:1px solid " + dc + "55;margin-left:6px;'>"
+                                   + _h.escape(ds) + "</span>")
+
+                draft_preview = ""
+                if em.get("draft_payload"):
+                    try:
+                        dp = json.loads(em.get("draft_payload") or "{}")
+                        draft_body = (dp.get("draft") or {}).get("body") or ""
+                        if draft_body:
+                            db_esc = _h.escape(draft_body[:600])
+                            draft_preview = (
+                                "<div style='margin-top:10px;padding:10px 13px;"
+                                "background:rgba(167,139,250,0.08);border:1px solid rgba(167,139,250,0.2);"
+                                "border-radius:6px;'>"
+                                "<div style='font-size:0.72em;text-transform:uppercase;letter-spacing:0.05em;"
+                                "color:#a78bfa;font-weight:700;margin-bottom:5px;'>Draft Reply</div>"
+                                "<pre style='margin:0;white-space:pre-wrap;font-family:inherit;font-size:0.8em;"
+                                "color:#c4b5fd;line-height:1.55;'>" + db_esc + "</pre></div>"
+                            )
+                    except Exception:
+                        pass
+
+                html_out += (
+                    "<div style='display:flex;justify-content:" + dir_align + ";margin-bottom:10px;'>"
+                    "<div style='max-width:90%;background:" + dir_bg + ";border:1px solid " + dir_border + ";"
+                    "border-radius:10px;padding:13px 15px;'>"
+                    "<div style='display:flex;align-items:center;gap:7px;margin-bottom:6px;flex-wrap:wrap;'>"
+                    "<span style='font-size:0.73em;font-weight:700;text-transform:uppercase;color:" + dir_col + ";'>" + dir_label + "</span>"
+                    "<span style='font-size:0.73em;color:#64748b;'>" + date_str + "</span>"
+                    "<span style='font-size:0.7em;padding:1px 7px;border-radius:10px;"
+                    "background:rgba(255,255,255,0.05);color:#94a3b8;'>" + category + "</span>"
+                    + draft_badge +
+                    "</div>"
+                    "<div style='font-weight:600;font-size:0.88em;color:var(--body-text-color,#e2e8f0);margin-bottom:7px;'>" + subj + "</div>"
+                    "<pre style='margin:0;white-space:pre-wrap;font-family:inherit;font-size:0.8em;"
+                    "line-height:1.6;color:#cbd5e1;max-height:260px;overflow-y:auto;"
+                    "background:rgba(0,0,0,0.14);border-radius:6px;padding:9px;'>" + body_esc + "</pre>"
+                    + draft_preview +
+                    "</div></div>"
+                )
+
+        html_out += "</div>"
+        return html_out
+    except Exception as exc:
+        import html as _h2
+        return "<p style='color:#ef4444;'>Error: " + _h2.escape(str(exc)) + "</p>"
+
+
+def load_submission_stats():
+    """Return HTML stats panel for submissions and pipeline."""
+    import html as _h
+    try:
+        db = _get_db()
+        status_rows = db.execute(
+            "SELECT status, COUNT(*) as cnt FROM applications GROUP BY status ORDER BY cnt DESC"
+        )
+        total = sum(r["cnt"] for r in status_rows)
+        sent_rows = db.execute("SELECT COUNT(*) as cnt FROM approval_queue WHERE status='APPROVED'")
+        emails_sent = sent_rows[0]["cnt"] if sent_rows else 0
+        apps_with_reply = db.execute(
+            "SELECT COUNT(DISTINCT application_id) as cnt FROM emails WHERE application_id IS NOT NULL"
+        )
+        replied = apps_with_reply[0]["cnt"] if apps_with_reply else 0
+        response_rate = (replied / total * 100) if total > 0 else 0.0
+        active_threads = db.execute(
+            "SELECT COUNT(DISTINCT recruiter_id) as cnt FROM emails "
+            "WHERE recruiter_id IS NOT NULL AND date >= datetime('now','-30 days')"
+        )
+        active = active_threads[0]["cnt"] if active_threads else 0
+
+        bar_colors = {
+            "APPLIED": "#38bdf8", "INTERVIEWING": "#a78bfa", "OFFER": "#22c55e",
+            "REJECTED": "#ef4444", "DISCOVERED": "#64748b", "HIRED": "#10b981", "WITHDRAWN": "#f59e0b",
+        }
+        status_bars = ""
+        for r in status_rows:
+            s = r["status"] or "UNKNOWN"
+            cnt = r["cnt"]
+            pct = (cnt / total * 100) if total > 0 else 0
+            col = bar_colors.get(s, "#64748b")
+            status_bars += (
+                "<div style='margin-bottom:9px;'>"
+                "<div style='display:flex;justify-content:space-between;font-size:0.8em;margin-bottom:3px;'>"
+                "<span style='color:#94a3b8;'>" + _h.escape(s) + "</span>"
+                "<span style='color:var(--body-text-color,#e2e8f0);font-weight:600;'>" + str(cnt) + "</span></div>"
+                "<div style='height:5px;background:rgba(255,255,255,0.07);border-radius:3px;overflow:hidden;'>"
+                "<div style='height:100%;width:" + f"{pct:.1f}" + "%;background:" + col + ";border-radius:3px;'></div>"
+                "</div></div>"
+            )
+
+        return (
+            "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:10px;margin-bottom:18px;'>"
+            "<div style='padding:13px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.18);border-radius:10px;text-align:center;'>"
+            "<div style='font-size:1.7em;font-weight:800;color:#38bdf8;'>" + str(total) + "</div>"
+            "<div style='font-size:0.75em;color:#94a3b8;margin-top:2px;'>Applications</div></div>"
+            "<div style='padding:13px;background:rgba(34,197,94,0.07);border:1px solid rgba(34,197,94,0.18);border-radius:10px;text-align:center;'>"
+            "<div style='font-size:1.7em;font-weight:800;color:#22c55e;'>" + str(emails_sent) + "</div>"
+            "<div style='font-size:0.75em;color:#94a3b8;margin-top:2px;'>Emails Sent</div></div>"
+            "<div style='padding:13px;background:rgba(167,139,250,0.07);border:1px solid rgba(167,139,250,0.18);border-radius:10px;text-align:center;'>"
+            "<div style='font-size:1.7em;font-weight:800;color:#a78bfa;'>" + f"{response_rate:.0f}%" + "</div>"
+            "<div style='font-size:0.75em;color:#94a3b8;margin-top:2px;'>Response Rate</div></div>"
+            "<div style='padding:13px;background:rgba(251,191,36,0.07);border:1px solid rgba(251,191,36,0.18);border-radius:10px;text-align:center;'>"
+            "<div style='font-size:1.7em;font-weight:800;color:#fbbf24;'>" + str(active) + "</div>"
+            "<div style='font-size:0.75em;color:#94a3b8;margin-top:2px;'>Active Threads</div></div>"
+            "</div>"
+            "<div style='font-size:0.82em;font-weight:600;color:#94a3b8;margin-bottom:10px;"
+            "text-transform:uppercase;letter-spacing:0.06em;'>Pipeline Breakdown</div>"
+            + status_bars
+        )
+    except Exception as exc:
+        import html as _h2
+        return "<p style='color:#ef4444;'>Error: " + _h2.escape(str(exc)) + "</p>"
+
+
+def load_comm_log(direction_filter: str = "ALL", search_q: str = "", limit: int = 100):
+    """Return HTML table of all inbound + outbound communications."""
+    import html as _h
+    try:
+        db = _get_db()
+        rows = []
+        lim = int(limit)
+
+        emails = db.execute(
+            "SELECT e.id, e.date as ts, e.sender as party, e.subject, e.category, e.status, r.company "
+            "FROM emails e LEFT JOIN recruiters r ON e.recruiter_id = r.id "
+            "ORDER BY e.date DESC LIMIT " + str(lim)
+        )
+        for em in emails:
+            rows.append({
+                "dir": "INBOUND", "ts": em.get("ts") or "", "party": em.get("party") or "—",
+                "company": em.get("company") or "—", "subject": em.get("subject") or "—",
+                "category": em.get("category") or "—", "status": em.get("status") or "—",
+            })
+
+        sent = db.execute(
+            "SELECT aq.id, aq.created_at as ts, aq.payload, "
+            "e.sender as orig_sender, e.subject as orig_subj, r.company "
+            "FROM approval_queue aq "
+            "LEFT JOIN emails e ON aq.related_email_id = e.id "
+            "LEFT JOIN recruiters r ON e.recruiter_id = r.id "
+            "WHERE aq.status='APPROVED' ORDER BY aq.created_at DESC LIMIT " + str(lim)
+        )
+        for s in sent:
+            p = {}
+            try:
+                p = json.loads(s.get("payload") or "{}")
+            except Exception:
+                pass
+            draft = p.get("draft") or {}
+            rows.append({
+                "dir": "OUTBOUND", "ts": s.get("ts") or "",
+                "party": draft.get("to") or s.get("orig_sender") or "—",
+                "company": s.get("company") or "—",
+                "subject": draft.get("subject") or ("Re: " + (s.get("orig_subj") or "?")),
+                "category": "REPLY", "status": "SENT",
+            })
+
+        if direction_filter == "INBOUND":
+            rows = [r for r in rows if r["dir"] == "INBOUND"]
+        elif direction_filter == "OUTBOUND":
+            rows = [r for r in rows if r["dir"] == "OUTBOUND"]
+        if search_q and search_q.strip():
+            sq = search_q.strip().lower()
+            rows = [r for r in rows if sq in r["party"].lower() or sq in r["subject"].lower() or sq in r["company"].lower()]
+        rows.sort(key=lambda r: r["ts"], reverse=True)
+
+        if not rows:
+            return "<p style='color:#94a3b8;padding:16px;'>No communications found.</p>"
+
+        th = "".join(
+            "<th style='padding:8px 11px;text-align:left;font-size:0.76em;text-transform:uppercase;"
+            "letter-spacing:0.05em;color:#64748b;border-bottom:1px solid rgba(255,255,255,0.07);white-space:nowrap;'>"
+            + h + "</th>"
+            for h in ["Dir", "Date", "Party", "Company", "Subject", "Category", "Status"]
+        )
+        trs = ""
+        for r in rows:
+            dir_col = "#38bdf8" if r["dir"] == "INBOUND" else "#a78bfa"
+            arrow = "&#8595;" if r["dir"] == "INBOUND" else "&#8593;"
+            cells = [
+                "<span style='color:" + dir_col + ";font-weight:700;'>" + arrow + " " + r["dir"] + "</span>",
+                _format_ist(r["ts"]),
+                _h.escape(r["party"][:40]),
+                _h.escape(r["company"][:30]),
+                _h.escape(r["subject"][:60]),
+                _h.escape(r["category"]),
+                _h.escape(r["status"]),
+            ]
+            tds = ""
+            for i, cell in enumerate(cells):
+                style = "padding:8px 11px;font-size:0.8em;border-bottom:1px solid rgba(255,255,255,0.04);"
+                if i > 0:
+                    style += "color:#cbd5e1;white-space:nowrap;"
+                tds += "<td style='" + style + "'>" + cell + "</td>"
+            trs += "<tr onmouseover=\"this.style.background='rgba(255,255,255,0.04)'\" onmouseout=\"this.style.background=''\"> " + tds + "</tr>"
+
+        return (
+            "<div style='overflow-x:auto;'>"
+            "<table style='width:100%;border-collapse:collapse;'>"
+            "<thead><tr>" + th + "</tr></thead>"
+            "<tbody>" + trs + "</tbody>"
+            "</table></div>"
+            "<div style='padding:6px 11px;font-size:0.76em;color:#64748b;'>" + str(len(rows)) + " record(s)</div>"
+        )
+    except Exception as exc:
+        import html as _h2
+        return "<p style='color:#ef4444;'>Error: " + _h2.escape(str(exc)) + "</p>"
+
+
 def load_dashboard():
     """Return stats for the dashboard overview."""
+
     try:
         db = _get_db()
 
@@ -2282,93 +2865,6 @@ with gr.Blocks(title="Career Tracker") as app:
                 app.load(refresh_dashboard, outputs=[stats_md, activity_md])
 
 
-            # ── APPROVALS ────────────────────────────────────────────────────
-            with gr.Tab("Approvals") as tab_approvals:
-                gr.Markdown("### Review AI-Generated Drafts\nPaste an Approval ID below to preview the full draft. No email is sent until you approve it.")
-
-                with gr.Row():
-                    approval_draft_filter = gr.Dropdown(["ALL", "DRAFTED", "AWAITING_DRAFTING"], value="ALL", label="Drafting Status")
-                    approval_sent_filter = gr.Dropdown(["NOT SENT", "SENT", "ALL"], value="NOT SENT", label="Email Sent")
-                    refresh_approvals_btn = gr.Button("Refresh", variant="secondary")
-
-                approvals_status = gr.Markdown("Loading...")
-                approvals_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
-
-                # Hidden textbox and button that receive the clicked row ID via JS
-                approval_id_input = gr.Textbox(value="", elem_id="approval-hidden-id", elem_classes="hidden-textbox")
-                approval_selected_ids = gr.Textbox(value="", elem_id="approval-selected-ids", elem_classes="hidden-textbox")
-                approval_hidden_btn = gr.Button("Hidden", elem_id="approval-hidden-btn", elem_classes="hidden-textbox")
-                approval_detail = gr.HTML("<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row in the table above to preview.</p>")
-
-                with gr.Row():
-                    interactive_send_btn = gr.Button("🚀 Interactive Send Selected", variant="primary", elem_id="run-btn")
-                    reject_btn  = gr.Button("Reject", variant="stop", elem_id="reject-btn")
-
-                def refresh_approvals_fn(draft_f, sent_f):
-                    print(f"[DEBUG] refresh_approvals_fn: draft_f={draft_f!r}, sent_f={sent_f!r}")
-                    html, msg = load_approvals(draft_f, sent_f)
-                    return html, msg
-
-                refresh_approvals_btn.click(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
-                approval_draft_filter.change(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
-                approval_sent_filter.change(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
-
-                def on_tab_select():
-                    print("[DEBUG] on_tab_select: resetting filters to ALL, NOT SENT")
-                    html, msg = load_approvals("ALL", "NOT SENT")
-                    return html, msg, "ALL", "NOT SENT"
-
-                tab_approvals.select(on_tab_select, outputs=[approvals_table, approvals_status, approval_draft_filter, approval_sent_filter])
-
-                approval_hidden_btn.click(
-                    load_approval_detail_by_id,
-                    inputs=[approval_id_input],
-                    outputs=[approval_detail]
-                )
-
-                # Wrap action so table reloads with current filter
-                def reject_wrapper(short_id, draft_f, sent_f):
-                    _, msg = reject_action(short_id, "")
-                    html, tmsg = load_approvals(draft_f, sent_f)
-                    return html, f"{msg} | {tmsg}"
-
-                reject_btn.click(
-                    reject_wrapper,
-                    inputs=[approval_id_input, approval_draft_filter, approval_sent_filter],
-                    outputs=[approvals_table, approvals_status]
-                )
-
-            # ── APPLICATIONS ─────────────────────────────────────────────────
-            with gr.Tab("Applications") as tab_applications:
-                gr.Markdown("### All Tracked Job Applications")
-
-                with gr.Row():
-                    status_filter = gr.Dropdown(choices=STATUS_CHOICES, value="ALL", label="Filter by Status", scale=1)
-                    search_box    = gr.Textbox(label="Search company / role", scale=3)
-                    refresh_apps_btn = gr.Button("Search", scale=1)
-
-                apps_status = gr.Markdown("Loading...")
-                apps_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Search to load.</p>")
-
-                # Hidden textbox and button that receive the clicked row ID via JS
-                app_id_input = gr.Textbox(value="", elem_id="app-hidden-id", elem_classes="hidden-textbox")
-                app_hidden_btn = gr.Button("Hidden", elem_id="app-hidden-btn", elem_classes="hidden-textbox")
-                app_detail = gr.Markdown("*Click a row in the table above to see full details.*")
-
-                def refresh_apps(status, search):
-                    html, msg = load_applications(status, search)
-                    return html, msg
-
-                refresh_apps_btn.click(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
-                status_filter.change(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
-                tab_applications.select(lambda: load_applications(), outputs=[apps_table, apps_status])
-
-                app_hidden_btn.click(
-                    load_app_detail_by_id,
-                    inputs=[app_id_input],
-                    outputs=[app_detail]
-                )
-
             # ── INBOX ──────────────────────────────────────────────────────────────
             with gr.Tab("Inbox") as tab_emails:
                 gr.Markdown("### Inbox (Processed Emails)")
@@ -2435,6 +2931,62 @@ with gr.Blocks(title="Career Tracker") as app:
                     load_email_detail_by_id,
                     inputs=[email_id_input],
                     outputs=[email_detail, manual_status_dropdown]
+                )
+
+            # ── APPROVALS ────────────────────────────────────────────────────
+            with gr.Tab("Approvals") as tab_approvals:
+                gr.Markdown("### Review AI-Generated Drafts\nPaste an Approval ID below to preview the full draft. No email is sent until you approve it.")
+
+                with gr.Row():
+                    approval_draft_filter = gr.Dropdown(["ALL", "DRAFTED", "AWAITING_DRAFTING"], value="ALL", label="Drafting Status")
+                    approval_sent_filter = gr.Dropdown(["NOT SENT", "SENT", "ALL"], value="NOT SENT", label="Email Sent")
+                    refresh_approvals_btn = gr.Button("Refresh", variant="secondary")
+
+                approvals_status = gr.Markdown("Loading...")
+                approvals_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
+
+                # Hidden textbox and button that receive the clicked row ID via JS
+                approval_id_input = gr.Textbox(value="", elem_id="approval-hidden-id", elem_classes="hidden-textbox")
+                approval_selected_ids = gr.Textbox(value="", elem_id="approval-selected-ids", elem_classes="hidden-textbox")
+                approval_hidden_btn = gr.Button("Hidden", elem_id="approval-hidden-btn", elem_classes="hidden-textbox")
+                approval_detail = gr.HTML("<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row in the table above to preview.</p>")
+
+                with gr.Row():
+                    interactive_send_btn = gr.Button("Interactive Send Selected", variant="primary", elem_id="run-btn")
+                    reject_btn  = gr.Button("Reject", variant="stop", elem_id="reject-btn")
+
+                def refresh_approvals_fn(draft_f, sent_f):
+                    print(f"[DEBUG] refresh_approvals_fn: draft_f={draft_f!r}, sent_f={sent_f!r}")
+                    html, msg = load_approvals(draft_f, sent_f)
+                    return html, msg
+
+                refresh_approvals_btn.click(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
+                approval_draft_filter.change(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
+                approval_sent_filter.change(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
+
+                def on_tab_select():
+                    print("[DEBUG] on_tab_select: resetting filters to ALL, NOT SENT")
+                    html, msg = load_approvals("ALL", "NOT SENT")
+                    return html, msg, "ALL", "NOT SENT"
+
+                tab_approvals.select(on_tab_select, outputs=[approvals_table, approvals_status, approval_draft_filter, approval_sent_filter])
+
+                approval_hidden_btn.click(
+                    load_approval_detail_by_id,
+                    inputs=[approval_id_input],
+                    outputs=[approval_detail]
+                )
+
+                # Wrap action so table reloads with current filter
+                def reject_wrapper(short_id, draft_f, sent_f):
+                    _, msg = reject_action(short_id, "")
+                    html, tmsg = load_approvals(draft_f, sent_f)
+                    return html, f"{msg} | {tmsg}"
+
+                reject_btn.click(
+                    reject_wrapper,
+                    inputs=[approval_id_input, approval_draft_filter, approval_sent_filter],
+                    outputs=[approvals_table, approvals_status]
                 )
 
             # ── SETTINGS ─────────────────────────────────────────────────────
@@ -2582,6 +3134,186 @@ with gr.Blocks(title="Career Tracker") as app:
                         outputs=[reset_status],
                         js="() => { if(!confirm('Are you sure you want to completely wipe all application data? This cannot be undone.')) { throw new Error('Reset cancelled by user'); } }"
                     )
+
+            # ── ACTION ITEMS ──────────────────────────────────────────────────────
+            with gr.Tab("Action Items") as tab_action_items:
+
+                # ── Top stats strip ───────────────────────────────────────────
+                action_stats_html = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Loading stats...</p>")
+
+                # ── Section 1: Priority Action Queue ─────────────────────────
+                with gr.Accordion("Priority Action Queue", open=True):
+                    action_queue_status = gr.Markdown("")
+                    action_queue_html = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click Refresh to load action items.</p>")
+                    refresh_actions_btn = gr.Button("Refresh Action Items", variant="secondary")
+
+                # ── Section 2: Recruiter Threads ──────────────────────────────
+                with gr.Accordion("Recruiter Threads", open=True):
+                    with gr.Row():
+                        thread_recruiter_select = gr.Dropdown(
+                            choices=[], value=None,
+                            label="Select Recruiter / Sender",
+                            scale=3, allow_custom_value=True
+                        )
+                        refresh_threads_btn = gr.Button("Refresh List", variant="secondary", scale=1)
+
+                    thread_detail_html = gr.HTML(
+                        "<p style='color:#94a3b8;padding:20px;'>Select a recruiter above to view their email thread.</p>",
+                        elem_id="thread-detail"
+                    )
+
+                # ── Section 3: Communication Log ──────────────────────────────
+                with gr.Accordion("Communication Log", open=False):
+                    with gr.Row():
+                        comm_dir_filter = gr.Dropdown(choices=["ALL", "INBOUND", "OUTBOUND"], value="ALL", label="Direction", scale=1)
+                        comm_search = gr.Textbox(label="Search party / subject / company", placeholder="Type to filter...", scale=3)
+                        comm_limit = gr.Slider(minimum=20, maximum=500, value=100, step=20, label="Max rows", scale=1)
+                        refresh_comm_btn = gr.Button("Refresh", variant="secondary", scale=1)
+                    comm_log_html = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click Refresh to load.</p>")
+
+                # ── Event wiring ──────────────────────────────────────────────
+
+                def _build_recruiter_choices():
+                    """Build dropdown choices: 'Name (email) — N emails'."""
+                    import re as _re
+                    sidebar_html, companies = load_recruiter_threads()
+                    db = _get_db()
+                    # Re-fetch the merged thread list directly
+                    linked = db.execute(
+                        "SELECT r.id as id, r.name as name, r.email as email, "
+                        "COUNT(e.id) as email_count "
+                        "FROM recruiters r LEFT JOIN emails e ON e.recruiter_id = r.id "
+                        "GROUP BY r.id"
+                    )
+                    unlinked = db.execute(
+                        "SELECT NULL as id, sender as name, sender as email, "
+                        "COUNT(*) as email_count "
+                        "FROM emails WHERE recruiter_id IS NULL AND sender IS NOT NULL "
+                        "GROUP BY sender ORDER BY MAX(date) DESC LIMIT 50"
+                    )
+                    linked_emails = set((r.get("email") or "").lower() for r in linked)
+                    all_items = list(linked)
+                    for u in unlinked:
+                        sender_lc = (u.get("email") or "").lower()
+                        if sender_lc not in linked_emails:
+                            all_items.append(u)
+
+                    choices = []
+                    for item in all_items:
+                        raw_id = item.get("id") or ""
+                        if not raw_id:
+                            sender_raw = item.get("email") or item.get("name") or ""
+                            m = _re.search(r'[\w.+-]+@[\w.-]+', sender_raw)
+                            raw_id = m.group(0) if m else sender_raw
+                        display_name = item.get("name") or raw_id
+                        # Clean display: remove angle brackets for readability
+                        display_name = display_name.replace("<", "").replace(">", "").strip()
+                        cnt = item.get("email_count", 0)
+                        label = f"{display_name} ({cnt} emails)"
+                        # Value format: id_or_email|||label  (we'll split on |||)
+                        choices.append(label + "|||" + raw_id)
+                    return choices
+
+                def _load_action_tab():
+                    """Load all sections on tab open."""
+                    stats_html = load_submission_stats()
+                    queue_html, cnt = load_action_items()
+                    status_msg = f"**{cnt} action item(s) need attention.**" if cnt else "**All caught up.**"
+                    choices = _build_recruiter_choices()
+                    return (
+                        stats_html, queue_html, status_msg,
+                        gr.update(choices=choices, value=None)
+                    )
+
+                tab_action_items.select(
+                    _load_action_tab,
+                    outputs=[action_stats_html, action_queue_html, action_queue_status, thread_recruiter_select]
+                )
+
+                def _refresh_actions():
+                    html, cnt = load_action_items()
+                    stats = load_submission_stats()
+                    msg = f"**{cnt} action item(s) need attention.**" if cnt else "**All caught up.**"
+                    return html, msg, stats
+
+                refresh_actions_btn.click(
+                    _refresh_actions,
+                    outputs=[action_queue_html, action_queue_status, action_stats_html]
+                )
+
+                def _refresh_thread_list():
+                    choices = _build_recruiter_choices()
+                    return gr.update(choices=choices, value=None)
+
+                refresh_threads_btn.click(
+                    _refresh_thread_list,
+                    outputs=[thread_recruiter_select]
+                )
+
+                def _on_recruiter_selected(selection):
+                    """When a recruiter is selected from dropdown, load their thread."""
+                    if not selection:
+                        return "<p style='color:#94a3b8;padding:20px;'>Select a recruiter above to view their email thread.</p>"
+                    # Parse the value: "label|||id_or_email"
+                    if "|||" in selection:
+                        rec_id = selection.split("|||", 1)[1]
+                    else:
+                        rec_id = selection
+                    return load_thread_detail(rec_id.strip())
+
+                thread_recruiter_select.change(
+                    _on_recruiter_selected,
+                    inputs=[thread_recruiter_select],
+                    outputs=[thread_detail_html]
+                )
+
+
+                # Communication log
+                def _refresh_comm(dir_f, search_q, lim):
+                    return load_comm_log(dir_f, search_q, int(lim))
+
+                refresh_comm_btn.click(
+                    _refresh_comm,
+                    inputs=[comm_dir_filter, comm_search, comm_limit],
+                    outputs=[comm_log_html]
+                )
+                comm_dir_filter.change(
+                    _refresh_comm,
+                    inputs=[comm_dir_filter, comm_search, comm_limit],
+                    outputs=[comm_log_html]
+                )
+
+            # ── APPLICATIONS ─────────────────────────────────────────────────
+            with gr.Tab("Applications") as tab_applications:
+
+                gr.Markdown("### All Tracked Job Applications")
+
+                with gr.Row():
+                    status_filter = gr.Dropdown(choices=STATUS_CHOICES, value="ALL", label="Filter by Status", scale=1)
+                    search_box    = gr.Textbox(label="Search company / role", scale=3)
+                    refresh_apps_btn = gr.Button("Search", scale=1)
+
+                apps_status = gr.Markdown("Loading...")
+                apps_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Search to load.</p>")
+
+                # Hidden textbox and button that receive the clicked row ID via JS
+                app_id_input = gr.Textbox(value="", elem_id="app-hidden-id", elem_classes="hidden-textbox")
+                app_hidden_btn = gr.Button("Hidden", elem_id="app-hidden-btn", elem_classes="hidden-textbox")
+                app_detail = gr.Markdown("*Click a row in the table above to see full details.*")
+
+                def refresh_apps(status, search):
+                    html, msg = load_applications(status, search)
+                    return html, msg
+
+                refresh_apps_btn.click(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
+                status_filter.change(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
+                tab_applications.select(lambda: load_applications(), outputs=[apps_table, apps_status])
+
+                app_hidden_btn.click(
+                    load_app_detail_by_id,
+                    inputs=[app_id_input],
+                    outputs=[app_detail]
+                )
 
     # ── AI Assistant Chatbot Overlay ──────────────────────────────
     floating_btn = gr.Button("🤖", elem_id="floating-chat-btn")
