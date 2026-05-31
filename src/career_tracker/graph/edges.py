@@ -45,8 +45,8 @@ def route_by_category(
     logger.info("edges.route_by_category", category=category)
 
     routing = {
-        "APPLY_JOB": "extract_job_info",
-        "REPLY_RECRUITER": "extract_recruiter_info",
+        "APPLY_JOB": "human_approval",
+        "REPLY_RECRUITER": "human_approval",
         "INTERVIEW": "interview",
         "REJECTION": "rejection",
         "IGNORE": "ignore",

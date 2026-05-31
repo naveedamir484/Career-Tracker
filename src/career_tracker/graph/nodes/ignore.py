@@ -35,6 +35,15 @@ def ignore_node(state: WorkflowState) -> dict:
         },
     )
 
+    # Update emails table status to REJECTED in database
+    if message_id:
+        try:
+            from career_tracker.db.database import get_database
+            db = get_database()
+            db.execute_write("UPDATE emails SET status='REJECTED' WHERE id=?", (message_id,))
+        except Exception as e:
+            logger.error("node.ignore.update_email_status_error", error=str(e))
+
     return {
         "processed_email_ids": [message_id] if message_id else [],
         "current_node": "ignore",

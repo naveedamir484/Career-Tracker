@@ -199,12 +199,14 @@ def _batch_worker(log_q):
             all_errors.extend(errors)
             email_count += len(processed)
 
-            # Track email IDs we've seen to detect infinite loops
-            new_ids = {e.get("message_id") for e in emails if e.get("message_id")}
-            if new_ids and new_ids.issubset(attempted_ids):
-                log("  [no progress — all emails already attempted, stopping]")
-                break
-            attempted_ids.update(new_ids)
+            # Track email IDs we've processed to detect infinite loops
+            curr_email = result.get("current_email") or {}
+            curr_id = curr_email.get("message_id")
+            if curr_id:
+                if curr_id in attempted_ids:
+                    log("  [no progress — email already attempted, stopping]")
+                    break
+                attempted_ids.add(curr_id)
 
             # Stop when inbox is clear
             if not result.get("should_continue") or not stats.get("new_emails"):
@@ -252,7 +254,8 @@ def _batch_worker(log_q):
 _active_approval_session = {
     "ids": [],
     "current_index": 0,
-    "active": False
+    "active": False,
+    "waiting_for_cv_confirm": False
 }
 
 def _get_draft_details_for_bot(approval_id: str) -> str:
@@ -273,7 +276,114 @@ def _get_draft_details_for_bot(approval_id: str) -> str:
     except Exception as e:
         return f"*(Error loading draft details: {e})*"
 
-def _send_approval_immediately(approval_id: str) -> str:
+
+def _generate_draft_on_demand(approval_id: str) -> str:
+    """Generate draft reply on-demand for a pending approval queue entry."""
+    try:
+        db = _get_db()
+        rows = db.execute("SELECT id, payload, related_email_id FROM approval_queue WHERE id = ?", (approval_id,))
+        if not rows:
+            return "*(Draft not found in database)*"
+        
+        payload = json.loads(rows[0]["payload"] or "{}") if isinstance(rows[0]["payload"], str) else rows[0]["payload"]
+        related_email_id = rows[0]["related_email_id"]
+        
+        if payload.get("draft"):
+            # Already generated!
+            return _get_draft_details_for_bot(approval_id)
+            
+        classification = payload.get("classification") or {}
+        category = classification.get("category", "APPLY_JOB")
+        
+        # Load related email from DB
+        email_rows = db.execute("SELECT * FROM emails WHERE id = ?", (related_email_id,))
+        if not email_rows:
+            return "*(Associated email not found in database)*"
+            
+        r = email_rows[0]
+        try:
+            labels = json.loads(r["labels"]) if r.get("labels") else []
+        except:
+            labels = []
+            
+        email_dict = {
+            "message_id": r["id"],
+            "thread_id": r.get("thread_id", ""),
+            "subject": r.get("subject", ""),
+            "sender": r.get("sender", ""),
+            "recipient": r.get("recipient", ""),
+            "date": r.get("date", ""),
+            "body_text": r.get("body_text", ""),
+            "body_html": r.get("body_html"),
+            "labels": labels,
+            "is_read": bool(r.get("is_read")),
+        }
+        
+        state = {
+            "current_email": email_dict,
+            "emails": [email_dict],
+            "classification": classification,
+            "job_info": None,
+            "recruiter_info": None,
+            "draft_reply": None,
+            "suggested_resume": None,
+            "suggested_cover_letter": None,
+            "pending_approvals": [],
+            "processed_email_ids": [],
+            "errors": [],
+            "fetch_stats": None,
+            "current_node": "start",
+            "should_continue": True,
+        }
+        
+        # 1. Run extraction nodes if relevant
+        if category == "APPLY_JOB":
+            from career_tracker.graph.nodes.extract_job_info import extract_job_info_node
+            try:
+                res = extract_job_info_node(state)
+                state.update(res)
+            except Exception as e:
+                print(f"Error in extract_job_info_node: {e}")
+        elif category == "REPLY_RECRUITER":
+            from career_tracker.graph.nodes.extract_recruiter_info import extract_recruiter_info_node
+            try:
+                res = extract_recruiter_info_node(state)
+                state.update(res)
+            except Exception as e:
+                print(f"Error in extract_recruiter_info_node: {e}")
+                
+        # 2. Run draft reply node
+        from career_tracker.graph.nodes.draft_reply import draft_reply_node
+        res = draft_reply_node(state)
+        state.update(res)
+        
+        draft = state.get("draft_reply")
+        if not draft:
+            return "*(Agent failed to generate draft professional reply)*"
+            
+        # 3. Update database entry
+        payload["draft"] = draft
+        payload["job_info"] = state.get("job_info")
+        payload["recruiter_info"] = state.get("recruiter_info")
+        payload["suggested_resume"] = state.get("suggested_resume")
+        payload["suggested_cover_letter"] = state.get("suggested_cover_letter")
+        
+        db.execute_write(
+            "UPDATE approval_queue SET payload = ? WHERE id = ?",
+            (json.dumps(payload), approval_id)
+        )
+        
+        # Format and return details
+        to = draft.get("to", "—")
+        subject = draft.get("subject", "—")
+        body = draft.get("body", "—")
+        
+        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{body}\n```"
+    except Exception as e:
+        import traceback
+        return f"*(Error generating draft reply: {e}\n{traceback.format_exc()})*"
+
+def _send_approval_immediately(approval_id: str, attach_cv: bool = False) -> str:
     """Immediately dispatch the approved draft via Gmail API, record memory and events."""
     try:
         db = _get_db()
@@ -298,6 +408,15 @@ def _send_approval_immediately(approval_id: str) -> str:
         if not to or not subject or not body:
             return "Error: Draft is missing required fields (To, Subject, or Body)."
             
+        # Determine CV attachment path if requested and present
+        attachment_path = None
+        if attach_cv:
+            settings = _get_settings()
+            resumes_dir = settings.resolve_path(settings.resumes_dir)
+            cv_path = resumes_dir / "my_cv.pdf"
+            if cv_path.exists():
+                attachment_path = str(cv_path)
+
         # Send immediately via Gmail
         from career_tracker.mcp_servers.gmail_server import send_email
         send_result = send_email(
@@ -305,6 +424,7 @@ def _send_approval_immediately(approval_id: str) -> str:
             subject=subject,
             body=body,
             reply_to_message_id=reply_to,
+            attachment_path=attachment_path,
         )
         
         # Save to semantic memory for context
@@ -456,12 +576,13 @@ def start_interactive_approval_session(history: list, selected_ids_str: str):
     _active_approval_session = {
         "ids": full_ids,
         "current_index": 0,
-        "active": True
+        "active": True,
+        "waiting_for_cv_confirm": False
     }
     
-    # Load first draft details
+    # Load first draft details, generating on-demand if needed
     first_id = full_ids[0]
-    draft_details = _get_draft_details_for_bot(first_id)
+    draft_details = _generate_draft_on_demand(first_id)
     
     msg = f"🤖 **Interactive Approval Session Started**\n\nYou have selected **{len(full_ids)} draft(s)** to review. Let's look at the first one:\n\n---\n{draft_details}\n---\n\n*Would you like to **approve** this (type 'yes'), **edit** it (type feedback below), or **skip** it (type 'skip')?*"
     
@@ -910,18 +1031,22 @@ def load_emails(category_filter: str = "ALL", limit: int = 50):
         for r in rows:
             full_id = str(r.get("id", ""))
             status = r.get("status") or "PRE-PROCESSED"
+            
+            remark = r.get("classification_reasoning") or "—"
+            if len(remark) > 80:
+                remark = remark[:77] + "..."
                 
             table_rows.append([
                 _format_ist(r.get("date") or ""),
                 r.get("sender", "—")[:40],
                 r.get("subject", "—")[:60],
-                r.get("category") or "—",
+                remark,
                 f"{(r.get('classification_confidence') or 0):.0%}",
                 status,
             ])
             row_ids.append(full_id)
 
-        html = _build_html_table(["Date", "From", "Subject", "Category", "Confidence", "Status"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id")
+        html = _build_html_table(["Date", "From", "Subject", "LLM Remark", "Confidence", "Status"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id")
         return html, f"{len(table_rows)} email(s)"
     except Exception as e:
         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
@@ -1327,6 +1452,38 @@ def handle_profile_upload(filepath):
         return p_html, f"Error parsing document: {e}\n{traceback.format_exc()}", f_html
 
 
+def handle_cv_upload(filepath):
+    """Save the uploaded PDF file as my_cv.pdf inside the resumes directory."""
+    if not filepath:
+        return "No file uploaded."
+    try:
+        import shutil
+        settings = _get_settings()
+        resumes_dir = settings.resolve_path(settings.resumes_dir)
+        resumes_dir.mkdir(parents=True, exist_ok=True)
+        
+        dest_path = resumes_dir / "my_cv.pdf"
+        shutil.copy(filepath, dest_path)
+        
+        return "CV successfully uploaded and saved as 'my_cv.pdf'!"
+    except Exception as e:
+        return f"Error saving CV: {e}"
+
+
+def load_cv_status():
+    """Check if the CV PDF exists and return status text."""
+    try:
+        settings = _get_settings()
+        resumes_dir = settings.resolve_path(settings.resumes_dir)
+        cv_path = resumes_dir / "my_cv.pdf"
+        if cv_path.exists():
+            size_kb = cv_path.stat().st_size / 1024
+            return f"Active CV: my_cv.pdf ({size_kb:.1f} KB)"
+        return "No CV uploaded yet."
+    except Exception as e:
+        return f"Error checking CV status: {e}"
+
+
 def save_profile(name, email, phone, linkedin, github, portfolio, skills_str, roles_str):
     """Save the user profile to the database."""
     try:
@@ -1487,13 +1644,44 @@ def chat_handler(message: str, history: list):
         if curr_index < len(ids):
             current_id = ids[curr_index]
             
+            # Check if we are waiting for CV attachment confirmation
+            if _active_approval_session.get("waiting_for_cv_confirm"):
+                # Treat user response as answer to "Attach CV?"
+                attach = False
+                if any(word in msg_lower for word in ("yes", "y", "yep", "sure", "ok", "send it", "attach", "with cv")):
+                    attach = True
+                
+                # Send the email!
+                send_result = _send_approval_immediately(current_id, attach_cv=attach)
+                
+                # Reset wait flag
+                _active_approval_session["waiting_for_cv_confirm"] = False
+                _active_approval_session["current_index"] += 1
+                new_index = _active_approval_session["current_index"]
+                
+                status_msg = f"🚀 **Sent immediately (CV attached: {'Yes' if attach else 'No'})!** {send_result}"
+                
+                if new_index < len(ids):
+                    next_id = ids[new_index]
+                    next_details = _generate_draft_on_demand(next_id)
+                    reply = f"{status_msg}\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
+                else:
+                    _active_approval_session["active"] = False
+                    reply = f"{status_msg}\n\n🎉 **Interactive Review Completed!** All selected drafts have been sent and processed."
+                
+                new_history = list(history or []) + [
+                    {"role": "user", "content": msg},
+                    {"role": "assistant", "content": reply}
+                ]
+                return new_history, ""
+                
             # 1. Skip current draft
             if msg_lower in ("skip", "next", "skip this"):
                 _active_approval_session["current_index"] += 1
                 new_index = _active_approval_session["current_index"]
                 if new_index < len(ids):
                     next_id = ids[new_index]
-                    next_details = _get_draft_details_for_bot(next_id)
+                    next_details = _generate_draft_on_demand(next_id)
                     reply = f"⏭️ Skipped draft `{current_id[:8]}`.\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
                 else:
                     _active_approval_session["active"] = False
@@ -1507,26 +1695,40 @@ def chat_handler(message: str, history: list):
                 
             # 2. Approve & Send immediately
             elif any(word in msg_lower for word in ("yes", "approve", "looks good", "send", "ok", "send it", "looks great")):
-                send_result = _send_approval_immediately(current_id)
-                
-                _active_approval_session["current_index"] += 1
-                new_index = _active_approval_session["current_index"]
-                
-                status_msg = f"🚀 **Sent immediately!** {send_result}"
-                
-                if new_index < len(ids):
-                    next_id = ids[new_index]
-                    next_details = _get_draft_details_for_bot(next_id)
-                    reply = f"{status_msg}\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
+                # Check if CV exists
+                settings = _get_settings()
+                resumes_dir = settings.resolve_path(settings.resumes_dir)
+                cv_path = resumes_dir / "my_cv.pdf"
+                if cv_path.exists():
+                    _active_approval_session["waiting_for_cv_confirm"] = True
+                    reply = "📎 **Would you like to attach your CV (`my_cv.pdf`) to this reply?** (Type **yes** or **no**)"
+                    new_history = list(history or []) + [
+                        {"role": "user", "content": msg},
+                        {"role": "assistant", "content": reply}
+                    ]
+                    return new_history, ""
                 else:
-                    _active_approval_session["active"] = False
-                    reply = f"{status_msg}\n\n🎉 **Interactive Review Completed!** All selected drafts have been sent and processed."
-                
-                new_history = list(history or []) + [
-                    {"role": "user", "content": msg},
-                    {"role": "assistant", "content": reply}
-                ]
-                return new_history, ""
+                    # No CV exists, send immediately without asking
+                    send_result = _send_approval_immediately(current_id, attach_cv=False)
+                    
+                    _active_approval_session["current_index"] += 1
+                    new_index = _active_approval_session["current_index"]
+                    
+                    status_msg = f"🚀 **Sent immediately!** {send_result}"
+                    
+                    if new_index < len(ids):
+                        next_id = ids[new_index]
+                        next_details = _generate_draft_on_demand(next_id)
+                        reply = f"{status_msg}\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
+                    else:
+                        _active_approval_session["active"] = False
+                        reply = f"{status_msg}\n\n🎉 **Interactive Review Completed!** All selected drafts have been sent and processed."
+                    
+                    new_history = list(history or []) + [
+                        {"role": "user", "content": msg},
+                        {"role": "assistant", "content": reply}
+                    ]
+                    return new_history, ""
                 
             # 3. Edit draft via LLM feedback
             else:
@@ -1919,6 +2121,11 @@ with gr.Blocks(title="Career Tracker") as app:
                             profile_upload_status = gr.Textbox(label="Status", interactive=False)
                             parsed_files_display = gr.HTML(label="Processed Documents")
                             
+                            gr.HTML("<hr style='border-color: var(--border-color-accent, #38bdf8); opacity: 0.3; margin: 15px 0;'>")
+                            gr.Markdown("### **CV Attachment for Emails**")
+                            cv_upload = gr.UploadButton("📄 Upload CV (PDF only)", file_types=[".pdf"], variant="primary")
+                            cv_upload_status = gr.Textbox(label="CV Upload Status", interactive=False)
+                            
                         with gr.Column(scale=3):
                             profile_display = gr.HTML(label="Your Profile")
                             
@@ -1928,9 +2135,25 @@ with gr.Blocks(title="Career Tracker") as app:
                         outputs=[profile_display, profile_upload_status, parsed_files_display]
                     )
                     
+                    def on_cv_upload(filepath):
+                        msg = handle_cv_upload(filepath)
+                        status = load_cv_status()
+                        return f"{msg}\n{status}"
+
+                    cv_upload.upload(
+                        on_cv_upload,
+                        inputs=[cv_upload],
+                        outputs=[cv_upload_status]
+                    )
+                    
                     app.load(
                         load_profile,
                         outputs=[profile_display, profile_upload_status, parsed_files_display]
+                    )
+                    
+                    app.load(
+                        load_cv_status,
+                        outputs=[cv_upload_status]
                     )
 
                 # ── API / Model ──────────────────────────────────────────

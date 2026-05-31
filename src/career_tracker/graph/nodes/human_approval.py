@@ -37,6 +37,8 @@ def human_approval_node(state: WorkflowState) -> dict:
 
     logger.info("node.human_approval.start")
 
+    category = classification.get("category") if classification else None
+
     # Determine what action needs approval
     if draft_reply:
         action_type = "send_email"
@@ -46,7 +48,18 @@ def human_approval_node(state: WorkflowState) -> dict:
             "suggested_resume": state.get("suggested_resume"),
             "suggested_cover_letter": state.get("suggested_cover_letter"),
         }
-    elif classification and classification.get("category") == "HUMAN_REVIEW":
+    elif category in ("APPLY_JOB", "REPLY_RECRUITER") and not draft_reply:
+        action_type = "send_email"
+        payload = {
+            "draft": None,
+            "classification": classification,
+            "suggested_resume": None,
+            "suggested_cover_letter": None,
+            "email_subject": current_email.get("subject", "") if current_email else "",
+            "email_sender": current_email.get("sender", "") if current_email else "",
+            "email_body": current_email.get("body_text", "") if current_email else "",
+        }
+    elif classification and category == "HUMAN_REVIEW":
         action_type = "review_classification"
         payload = {
             "email_subject": current_email.get("subject", "") if current_email else "",

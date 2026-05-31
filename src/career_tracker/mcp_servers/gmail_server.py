@@ -272,6 +272,7 @@ def send_email(
     subject: str,
     body: str,
     reply_to_message_id: Optional[str] = None,
+    attachment_path: Optional[str] = None,
 ) -> dict:
     """Send an email via Gmail.
 
@@ -282,15 +283,39 @@ def send_email(
         subject: Email subject line.
         body: Email body text.
         reply_to_message_id: If replying, the original message ID for threading.
+        attachment_path: Optional absolute file path of an attachment.
 
     Returns:
         Dict with the sent message ID and thread ID.
     """
     service = _get_gmail_service()
 
-    message = MIMEText(body)
-    message["to"] = to
-    message["subject"] = subject
+    from email.mime.multipart import MIMEMultipart
+    from email.mime.text import MIMEText
+    from email.mime.base import MIMEBase
+    from email import encoders
+
+    if attachment_path:
+        message = MIMEMultipart()
+        message["to"] = to
+        message["subject"] = subject
+        message.attach(MIMEText(body))
+        
+        # Attach the file
+        p = Path(attachment_path)
+        if p.exists():
+            part = MIMEBase("application", "octet-stream")
+            part.set_payload(p.read_bytes())
+            encoders.encode_base64(part)
+            part.add_header(
+                "Content-Disposition",
+                f"attachment; filename={p.name}",
+            )
+            message.attach(part)
+    else:
+        message = MIMEText(body)
+        message["to"] = to
+        message["subject"] = subject
 
     # If replying, set threading headers
     if reply_to_message_id:
