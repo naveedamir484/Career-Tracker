@@ -29,8 +29,10 @@ class UserProfileRepository:
             INSERT INTO user_profiles
                 (id, name, email, phone, linkedin_url, github_url,
                  portfolio_url, target_roles, target_locations, min_salary,
-                 preferred_industries, skills, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 preferred_industries, skills, experience, education,
+                 certifications, projects, publications, awards, languages, social_links, parsed_files,
+                 created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
         now = datetime.utcnow().isoformat()
         params = (
@@ -42,6 +44,15 @@ class UserProfileRepository:
             profile.get("min_salary"),
             json.dumps(profile.get("preferred_industries", [])),
             json.dumps(profile.get("skills", [])),
+            json.dumps(profile.get("experience", [])),
+            json.dumps(profile.get("education", [])),
+            json.dumps(profile.get("certifications", [])),
+            json.dumps(profile.get("projects", [])),
+            json.dumps(profile.get("publications", [])),
+            json.dumps(profile.get("awards", [])),
+            json.dumps(profile.get("languages", [])),
+            json.dumps(profile.get("social_links", [])),
+            json.dumps(profile.get("parsed_files", [])),
             now, now,
         )
         self._db.execute_write(sql, params)
@@ -67,10 +78,14 @@ class UserProfileRepository:
     def update(self, profile_id: str, updates: dict) -> None:
         """Update fields of an existing user profile."""
         # Serialize JSON array fields
-        json_fields = {"target_roles", "target_locations", "preferred_industries", "skills"}
+        json_fields = {
+            "target_roles", "target_locations", "preferred_industries", "skills",
+            "experience", "education", "certifications", "projects",
+            "publications", "awards", "languages", "social_links", "parsed_files"
+        }
         processed = {}
         for key, value in updates.items():
-            if key in json_fields and isinstance(value, list):
+            if key in json_fields and isinstance(value, (list, dict)):
                 processed[key] = json.dumps(value)
             else:
                 processed[key] = value
@@ -90,12 +105,16 @@ class UserProfileRepository:
     def _parse_json_fields(row: dict) -> dict:
         """Parse JSON array fields in a profile row."""
         result = dict(row)
-        for field in ("target_roles", "target_locations", "preferred_industries", "skills"):
+        for field in (
+            "target_roles", "target_locations", "preferred_industries", "skills",
+            "experience", "education", "certifications", "projects",
+            "publications", "awards", "languages", "social_links", "parsed_files"
+        ):
             if result.get(field):
                 try:
                     result[field] = json.loads(result[field])
                 except (json.JSONDecodeError, TypeError):
-                    result[field] = []
+                    result[field] = {} if field == "social_links" else []
             else:
-                result[field] = []
+                result[field] = {} if field == "social_links" else []
         return result

@@ -699,7 +699,7 @@ def load_email_detail_by_id(selected_val: str):
     except Exception as e:
         return f"<p style='color:red;'>Error loading email: {e}</p>"
 
-def sync_and_load_emails(category_filter: str = "ALL", limit: int = 50):
+def sync_and_load_emails(category_filter: str = "ALL", limit: int = 50, lookback_hours: int = None):
     """Sync emails from Gmail to local DB, then load them."""
     try:
         from career_tracker.mcp_servers.gmail_server import fetch_recent_emails
@@ -707,10 +707,10 @@ def sync_and_load_emails(category_filter: str = "ALL", limit: int = 50):
         from email.utils import parsedate_to_datetime
         
         settings = _get_settings()
-        hours = getattr(settings, "email_lookback_hours", 24)
+        hours = lookback_hours if lookback_hours is not None else getattr(settings, "email_lookback_hours", 24)
         
-        # Fetch from Gmail
-        result = fetch_recent_emails(hours=hours, max_results=50)
+        # Fetch from Gmail (increased max_results to ensure we don't truncate the time window)
+        result = fetch_recent_emails(hours=hours, max_results=1000)
         emails = result.get("emails", [])
         
         # Save to DB
@@ -878,26 +878,168 @@ def initialize_system():
 # USER PROFILE
 # ════════════════════════════════════════════════════════════════════════════
 
+def _render_profile_html(profile: dict) -> str:
+    """Generate a clean HTML card for the profile."""
+    if not profile:
+        return "<p style='color:#94a3b8;'>No profile found. Upload a resume or text dump below to build your profile.</p>"
+    
+    html = "<div style='display: flex; flex-direction: column; gap: 16px; font-family: sans-serif;'>"
+    
+    # Header
+    name = profile.get('name') or "Unknown User"
+    email = profile.get('email') or ""
+    html += f"<div><h2 style='margin: 0; color: #1e293b;'>{name}</h2><div style='color: #64748b; font-size: 0.9em;'>{email}</div></div>"
+    
+    # Social Links & Contact
+    contact_parts = []
+    if profile.get('phone'): contact_parts.append(f"📞 {profile['phone']}")
+    if profile.get('linkedin_url'): contact_parts.append(f"<a href='{profile['linkedin_url']}' target='_blank'>LinkedIn</a>")
+    if profile.get('github_url'): contact_parts.append(f"<a href='{profile['github_url']}' target='_blank'>GitHub</a>")
+    if profile.get('portfolio_url'): contact_parts.append(f"<a href='{profile['portfolio_url']}' target='_blank'>Portfolio</a>")
+    
+    if profile.get('social_links'):
+        import json
+        try:
+            sl = profile['social_links'] if isinstance(profile['social_links'], list) else json.loads(profile['social_links'])
+            for link in sl:
+                if isinstance(link, dict) and 'platform' in link and 'url' in link:
+                    contact_parts.append(f"<a href='{link['url']}' target='_blank'>{link['platform']}</a>")
+        except: pass
+        
+    if contact_parts:
+        html += f"<div style='display: flex; gap: 12px; font-size: 0.85em;'>{' | '.join(contact_parts)}</div>"
+    
+    # Skills & Target Roles
+    if profile.get('skills'):
+        skills = profile['skills']
+        html += f"<div><strong>Skills:</strong> <span style='color: #475569;'>{', '.join(skills)}</span></div>"
+    if profile.get('target_roles'):
+        roles = profile['target_roles']
+        html += f"<div><strong>Target Roles:</strong> <span style='color: #475569;'>{', '.join(roles)}</span></div>"
+        
+    # Experience
+    if profile.get('experience'):
+        html += "<div><h3 style='margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;'>Experience</h3>"
+        for exp in sorted(profile['experience'], key=lambda x: str(x.get('start_date', '')), reverse=True):
+            html += f"<div style='margin-bottom: 8px;'>"
+            html += f"<div style='font-weight: 600;'>{exp.get('role', '')} at {exp.get('company', '')}</div>"
+            date_str = f"{exp.get('start_date', '')} - {exp.get('end_date', 'Present')}".strip(" -")
+            if date_str: html += f"<div style='font-size: 0.8em; color: #64748b;'>{date_str}</div>"
+            if exp.get('description'): html += f"<div style='font-size: 0.9em; margin-top: 4px; color: #334155;'>{exp.get('description')}</div>"
+            html += "</div>"
+        html += "</div>"
+        
+    # Education
+    if profile.get('education'):
+        html += "<div><h3 style='margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;'>Education</h3>"
+        for edu in profile['education']:
+            html += f"<div style='margin-bottom: 8px;'>"
+            html += f"<div style='font-weight: 600;'>{edu.get('institution', '')}</div>"
+            deg = f"{edu.get('degree', '')} {edu.get('field', '')}".strip()
+            if deg: html += f"<div style='font-size: 0.9em;'>{deg}</div>"
+            if edu.get('graduation_year'): html += f"<div style='font-size: 0.8em; color: #64748b;'>{edu.get('graduation_year')}</div>"
+            html += "</div>"
+        html += "</div>"
+    # Projects
+    if profile.get('projects'):
+        html += "<div><h3 style='margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;'>Projects</h3>"
+        for proj in profile['projects']:
+            html += f"<div style='margin-bottom: 8px;'>"
+            
+            # Title & Link
+            title_html = f"<span style='font-weight: 600;'>{proj.get('name', '')}</span>"
+            if proj.get('url'):
+                title_html += f" <a href='{proj.get('url')}' target='_blank' style='font-size: 0.85em;'>[Link]</a>"
+            html += f"<div>{title_html}</div>"
+            
+            if proj.get('description'): 
+                html += f"<div style='font-size: 0.9em; margin-top: 2px; color: #334155;'>{proj.get('description')}</div>"
+            html += "</div>"
+        html += "</div>"
+        
+    # Certifications
+    if profile.get('certifications'):
+        html += "<div><h3 style='margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;'>Certifications</h3>"
+        for cert in profile['certifications']:
+            html += f"<div style='margin-bottom: 4px;'>"
+            html += f"<span style='font-weight: 600;'>{cert.get('name', '')}</span>"
+            details = []
+            if cert.get('issuer'): details.append(cert.get('issuer'))
+            if cert.get('year'): details.append(str(cert.get('year')))
+            if details:
+                html += f" <span style='font-size: 0.9em; color: #64748b;'>({', '.join(details)})</span>"
+            html += "</div>"
+        html += "</div>"
+        
+    # Publications
+    if profile.get('publications'):
+        html += "<div><h3 style='margin-bottom: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 4px;'>Publications</h3>"
+        for pub in profile['publications']:
+            html += f"<div style='margin-bottom: 4px;'>"
+            
+            title_html = f"<span style='font-weight: 600;'>{pub.get('title', '')}</span>"
+            if pub.get('url'):
+                title_html += f" <a href='{pub.get('url')}' target='_blank' style='font-size: 0.85em;'>[Link]</a>"
+            html += f"<div>{title_html}</div>"
+            
+            if pub.get('year'):
+                html += f"<div style='font-size: 0.8em; color: #64748b;'>{pub.get('year')}</div>"
+            html += "</div>"
+        html += "</div>"
+
+    # Awards & Languages
+    if profile.get('awards'):
+        html += f"<div><strong>Awards:</strong> <span style='color: #475569;'>{', '.join(profile['awards'])}</span></div>"
+    if profile.get('languages'):
+        html += f"<div><strong>Languages:</strong> <span style='color: #475569;'>{', '.join(profile['languages'])}</span></div>"
+
+    html += "</div>"
+    return html
+
+
+def _render_parsed_files(profile: dict) -> str:
+    """Generate HTML for the list of parsed files."""
+    if not profile or not profile.get("parsed_files"):
+        return "<p style='color:#94a3b8; font-size: 0.9em;'>No documents processed yet.</p>"
+    
+    html = "<ul style='margin: 0; padding-left: 20px; font-size: 0.9em; color: #334155;'>"
+    for fname in profile["parsed_files"]:
+        html += f"<li>{fname}</li>"
+    html += "</ul>"
+    return html
+
 def load_profile():
-    """Load the user profile from the database."""
+    """Load the user profile from the database and render as HTML."""
     try:
         from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
         profile = UserProfileRepository().get_default()
-        if not profile:
-            return "", "", "", "", "", "", "", "", "No profile saved yet."
-        return (
-            profile.get("name", "") or "",
-            profile.get("email", "") or "",
-            profile.get("phone", "") or "",
-            profile.get("linkedin_url", "") or "",
-            profile.get("github_url", "") or "",
-            profile.get("portfolio_url", "") or "",
-            ", ".join(profile.get("skills", []) or []),
-            ", ".join(profile.get("target_roles", []) or []),
-            "Profile loaded.",
-        )
+        return _render_profile_html(profile), "", _render_parsed_files(profile)
     except Exception as e:
-        return "", "", "", "", "", "", "", "", f"Error: {e}"
+        return "", f"Error loading profile: {e}", ""
+
+def handle_profile_upload(filepath):
+    if not filepath:
+        p_html, _, f_html = load_profile()
+        return p_html, "No file uploaded.", f_html
+    try:
+        from career_tracker.graph.profile_builder import build_profile_workflow
+        wf = build_profile_workflow()
+        
+        # We need to run the profile builder workflow
+        # Since it's a separate state graph without interrupts, we can run it synchronously with invoke.
+        state = {"file_path": filepath, "raw_text": None, "extracted_profile": None, "status": "", "error": None}
+        final_state = wf.invoke(state)
+        
+        p_html, _, f_html = load_profile()
+        
+        if final_state.get("error"):
+            return p_html, f"Error: {final_state['error']}", f_html
+        
+        return p_html, "Profile updated successfully from document!", f_html
+    except Exception as e:
+        import traceback
+        p_html, _, f_html = load_profile()
+        return p_html, f"Error parsing document: {e}\n{traceback.format_exc()}", f_html
 
 
 def save_profile(name, email, phone, linkedin, github, portfolio, skills_str, roles_str):
@@ -1055,17 +1197,23 @@ def chat_handler(message: str, history: list):
     pending  = _pending_approvals_summary()
 
     try:
-        profile_raw = load_profile()   # returns tuple
-        profile_str = (
-            f"Name: {profile_raw[0]}\n"
-            f"Email: {profile_raw[1]}\n"
-            f"Phone: {profile_raw[2]}\n"
-            f"LinkedIn: {profile_raw[3]}\n"
-            f"Skills: {profile_raw[6]}\n"
-            f"Target Roles: {profile_raw[7]}"
-        )
+        from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+        profile = UserProfileRepository().get_default()
+        if profile:
+            import json
+            profile_lines = []
+            for k, v in profile.items():
+                if k in ("id", "created_at", "updated_at", "parsed_files"): continue
+                if v:
+                    if isinstance(v, (list, dict)):
+                        profile_lines.append(f"{k.title()}: {json.dumps(v)}")
+                    else:
+                        profile_lines.append(f"{k.title()}: {v}")
+            profile_str = "\n".join(profile_lines)
+        else:
+            profile_str = "No profile found."
     except Exception:
-        profile_str = "Not set"
+        profile_str = "Not set (Error loading profile)"
 
     memory_str = "\n".join(f"  {k}: {v}" for k, v in memory.items()) or "  (empty)"
 
@@ -1393,8 +1541,9 @@ with gr.Blocks(title="Career Tracker") as app:
                 with gr.Row():
                     filter_choices = ["ALL", "VALID (Picked)"] + [c for c in EMAIL_CATEGORIES if c not in ("ALL",)]
                     cat_filter  = gr.Dropdown(choices=filter_choices, value="ALL", label="Filter / Category", scale=1)
-                    email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=2)
-                    refresh_email_btn = gr.Button("Refresh", scale=1)
+                    email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=1)
+                    lookback_slider = gr.Slider(minimum=1, maximum=720, value=24, step=1, label="Lookback Hours", scale=1)
+                    refresh_email_btn = gr.Button("Sync & Refresh", scale=1)
 
                 emails_status = gr.Markdown("Loading...")
                 emails_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
@@ -1408,12 +1557,13 @@ with gr.Blocks(title="Career Tracker") as app:
                     html, msg = load_emails(cat, int(lim))
                     return html, msg
                     
-                def sync_emails(cat, lim):
-                    html, msg = sync_and_load_emails(cat, int(lim))
+                def sync_emails(cat, lim, lookback):
+                    html, msg = sync_and_load_emails(cat, int(lim), lookback_hours=int(lookback))
                     return html, msg
 
-                refresh_email_btn.click(sync_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
+                refresh_email_btn.click(sync_emails, inputs=[cat_filter, email_limit, lookback_slider], outputs=[emails_table, emails_status])
                 cat_filter.change(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
+                email_limit.change(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
                 tab_emails.select(lambda: load_emails(), outputs=[emails_table, emails_status])
 
                 # Use the hidden button click as the primary trigger since Textbox programmatic changes can be ignored
@@ -1428,42 +1578,27 @@ with gr.Blocks(title="Career Tracker") as app:
                 gr.Markdown("### Application Settings")
 
                 # ── My Profile ───────────────────────────────────────────
-                with gr.Accordion("My Profile (Identity for Draft Emails)", open=True):
-                    gr.Markdown("Fill in your details so the AI always signs drafts with your **real name**, **LinkedIn**, and **contact info** instead of placeholders.")
+                with gr.Accordion("Dynamic User Profile", open=True):
+                    gr.Markdown("Upload a resume or LinkedIn dump (PDF, DOCX, TXT) to automatically build your comprehensive AI profile.")
+                    
                     with gr.Row():
-                        p_name  = gr.Textbox(label="Full Name *",      placeholder="Naveed Amir",            scale=2)
-                        p_email = gr.Textbox(label="Your Email *",     placeholder="you@example.com",        scale=2)
-                        p_phone = gr.Textbox(label="Phone (optional)", placeholder="+92 300 000 0000",       scale=1)
-
-                    with gr.Row():
-                        p_linkedin  = gr.Textbox(label="LinkedIn URL",      placeholder="https://linkedin.com/in/yourname", scale=2)
-                        p_github    = gr.Textbox(label="GitHub URL",        placeholder="https://github.com/yourname",     scale=2)
-                        p_portfolio = gr.Textbox(label="Portfolio / Website", placeholder="https://yoursite.com",          scale=1)
-
-                    with gr.Row():
-                        p_skills = gr.Textbox(
-                            label="Key Skills (comma-separated)",
-                            placeholder="Python, LangChain, FastAPI, SQL, Docker",
-                            scale=3,
-                        )
-                        p_roles = gr.Textbox(
-                            label="Target Roles (comma-separated)",
-                            placeholder="Backend Engineer, ML Engineer, Data Engineer",
-                            scale=2,
-                        )
-
-                    with gr.Row():
-                        save_profile_btn    = gr.Button("Save Profile", variant="primary", elem_id="save-btn", scale=1)
-                        profile_save_status = gr.Textbox(label="Status", interactive=False, scale=4)
-
-                    save_profile_btn.click(
-                        save_profile,
-                        inputs=[p_name, p_email, p_phone, p_linkedin, p_github, p_portfolio, p_skills, p_roles],
-                        outputs=[profile_save_status],
+                        with gr.Column(scale=1):
+                            profile_upload = gr.UploadButton("📁 Upload Profile Document", file_types=[".pdf", ".docx", ".doc", ".txt", ".md"], variant="primary")
+                            profile_upload_status = gr.Textbox(label="Status", interactive=False)
+                            parsed_files_display = gr.HTML(label="Processed Documents")
+                            
+                        with gr.Column(scale=3):
+                            profile_display = gr.HTML(label="Your Profile")
+                            
+                    profile_upload.upload(
+                        handle_profile_upload,
+                        inputs=[profile_upload],
+                        outputs=[profile_display, profile_upload_status, parsed_files_display]
                     )
+                    
                     app.load(
                         load_profile,
-                        outputs=[p_name, p_email, p_phone, p_linkedin, p_github, p_portfolio, p_skills, p_roles, profile_save_status],
+                        outputs=[profile_display, profile_upload_status, parsed_files_display]
                     )
 
                 # ── API / Model ──────────────────────────────────────────
@@ -1563,84 +1698,84 @@ with gr.Blocks(title="Career Tracker") as app:
                         js="() => { if(!confirm('Are you sure you want to completely wipe all application data? This cannot be undone.')) { throw new Error('Reset cancelled by user'); } }"
                     )
 
-            # ── AI Assistant Chatbot Overlay ──────────────────────────────
-            floating_btn = gr.Button("🤖", elem_id="floating-chat-btn")
-            
-            with gr.Column(elem_id="floating-chat-panel"):
-                gr.Markdown("""
+    # ── AI Assistant Chatbot Overlay ──────────────────────────────
+    floating_btn = gr.Button("🤖", elem_id="floating-chat-btn")
+    
+    with gr.Column(elem_id="floating-chat-panel"):
+        gr.Markdown("""
     ## 🤖 AI Assistant
     *Approve drafts, ask questions, tell me about yourself — I remember everything.*
     """)
-                chatbot = gr.Chatbot(
-                    label="",
-                    height=560,
-                    placeholder="*I'm ready — ask anything or type **yes** to approve.*",
-                    layout="bubble",
-                )
+        chatbot = gr.Chatbot(
+            label="",
+            height=560,
+            placeholder="*I'm ready — ask anything or type **yes** to approve.*",
+            layout="bubble",
+        )
 
-                # Quick-action buttons
-                with gr.Row():
-                    quick_yes = gr.Button("✅ Yes / Approve", size="sm", variant="primary")
-                    quick_no  = gr.Button("❌ No / Reject",  size="sm", variant="stop")
-                with gr.Row():
-                    quick_pending = gr.Button("📋 Show Pending", size="sm")
-                    quick_profile = gr.Button("👤 My Profile",   size="sm")
+        # Quick-action buttons
+        with gr.Row():
+            quick_yes = gr.Button("✅ Yes / Approve", size="sm", variant="primary")
+            quick_no  = gr.Button("❌ No / Reject",  size="sm", variant="stop")
+        with gr.Row():
+            quick_pending = gr.Button("📋 Show Pending", size="sm")
+            quick_profile = gr.Button("👤 My Profile",   size="sm")
 
-                chat_input = gr.Textbox(
-                    placeholder="Ask anything, or just type 'yes' to approve…",
-                    show_label=False,
-                    lines=2,
-                    max_lines=4,
-                )
-                with gr.Row():
-                    chat_send  = gr.Button("Send", variant="primary", elem_id="chat-send", scale=3)
-                    chat_clear = gr.Button("Clear", scale=1)
+        chat_input = gr.Textbox(
+            placeholder="Ask anything, or just type 'yes' to approve…",
+            show_label=False,
+            lines=2,
+            max_lines=4,
+        )
+        with gr.Row():
+            chat_send  = gr.Button("Send", variant="primary", elem_id="chat-send", scale=3)
+            chat_clear = gr.Button("Clear", scale=1)
 
-                # Invisible triggers for force-opening/closing the sidebar
-                open_chat_trigger = gr.Textbox(visible=False, elem_id="open-chat-trigger")
-                close_chat_trigger = gr.Textbox(visible=False, elem_id="close-chat-trigger")
+        # Invisible triggers for force-opening/closing the sidebar
+        open_chat_trigger = gr.Textbox(visible=False, elem_id="open-chat-trigger")
+        close_chat_trigger = gr.Textbox(visible=False, elem_id="close-chat-trigger")
 
-                # Javascript toggles
-                floating_btn.click(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.toggle('open'); }")
-                open_chat_trigger.change(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.add('open'); }")
-                close_chat_trigger.change(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.remove('open'); }")
+        # Javascript toggles
+        floating_btn.click(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.toggle('open'); }")
+        open_chat_trigger.change(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.add('open'); }")
+        close_chat_trigger.change(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.remove('open'); }")
 
-                # Wire send / submit
-                chat_send.click(chat_handler,  inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
-                chat_input.submit(chat_handler, inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
-                chat_clear.click(lambda: ([], ""), outputs=[chatbot, chat_input])
+        # Wire send / submit
+        chat_send.click(chat_handler,  inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
+        chat_input.submit(chat_handler, inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
+        chat_clear.click(lambda: ([], ""), outputs=[chatbot, chat_input])
 
-                # Quick-action buttons inject preset text then trigger handler
-                quick_yes.click(
-                    lambda h: chat_handler("yes", h),
-                    inputs=[chatbot], outputs=[chatbot, chat_input]
-                ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick yes
-                
-                quick_no.click(
-                    lambda h: chat_handler("no", h),
-                    inputs=[chatbot], outputs=[chatbot, chat_input]
-                ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick no
-                
-                quick_pending.click(
-                    lambda h: chat_handler("show me all pending approvals with full details", h),
-                    inputs=[chatbot], outputs=[chatbot, chat_input]
-                )
-                quick_profile.click(
-                    lambda h: chat_handler("what do you know about me? show my profile", h),
-                    inputs=[chatbot], outputs=[chatbot, chat_input]
-                )
+        # Quick-action buttons inject preset text then trigger handler
+        quick_yes.click(
+            lambda h: chat_handler("yes", h),
+            inputs=[chatbot], outputs=[chatbot, chat_input]
+        ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick yes
+        
+        quick_no.click(
+            lambda h: chat_handler("no", h),
+            inputs=[chatbot], outputs=[chatbot, chat_input]
+        ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick no
+        
+        quick_pending.click(
+            lambda h: chat_handler("show me all pending approvals with full details", h),
+            inputs=[chatbot], outputs=[chatbot, chat_input]
+        )
+        quick_profile.click(
+            lambda h: chat_handler("what do you know about me? show my profile", h),
+            inputs=[chatbot], outputs=[chatbot, chat_input]
+        )
 
-                # Greet user on load with pending count
-                def _bot_greet():
-                    pending = _pending_approvals_summary()
-                    n = len([l for l in pending.splitlines() if l.strip()]) if pending != "None" else 0
-                    if n:
-                        msg = f"\U0001f44b Hi! You have **{n} draft(s)** waiting for approval. Type **yes** to approve the first one, or click **Show Pending** to review all."
-                    else:
-                        msg = "\U0001f44b Hi! No drafts pending right now. Run the workflow to scan your inbox. Ask me anything about your applications!"
-                    return [{"role": "assistant", "content": msg}]
+        # Greet user on load with pending count
+        def _bot_greet():
+            pending = _pending_approvals_summary()
+            n = len([l for l in pending.splitlines() if l.strip()]) if pending != "None" else 0
+            if n:
+                msg = f"\U0001f44b Hi! You have **{n} draft(s)** waiting for approval. Type **yes** to approve the first one, or click **Show Pending** to review all."
+            else:
+                msg = "\U0001f44b Hi! No drafts pending right now. Run the workflow to scan your inbox. Ask me anything about your applications!"
+            return [{"role": "assistant", "content": msg}]
 
-                app.load(_bot_greet, outputs=[chatbot])
+        app.load(_bot_greet, outputs=[chatbot])
 
 
 # ════════════════════════════════════════════════════════════════════════════

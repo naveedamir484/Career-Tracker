@@ -23,6 +23,15 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     min_salary           INTEGER,
     preferred_industries TEXT,          -- JSON array
     skills               TEXT,          -- JSON array
+    experience           TEXT,          -- JSON array of dicts
+    education            TEXT,          -- JSON array of dicts
+    certifications       TEXT,          -- JSON array of dicts
+    projects             TEXT,          -- JSON array of dicts
+    publications         TEXT,          -- JSON array of dicts
+    awards               TEXT,          -- JSON array of strings
+    languages            TEXT,          -- JSON array of strings
+    social_links         TEXT,          -- JSON array or dict
+    parsed_files         TEXT,          -- JSON array of filenames
     created_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

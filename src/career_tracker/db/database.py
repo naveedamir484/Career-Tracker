@@ -55,6 +55,23 @@ class DatabaseManager:
             logger.info("database.initialized", path=str(self._db_path))
 
         self._initialized = True
+        
+        # Automatic Migration for Phase 1 new profile columns
+        with self.connection() as conn:
+            cursor = conn.execute("PRAGMA table_info(user_profiles)")
+            columns = [row["name"] for row in cursor.fetchall()]
+            new_columns = [
+                "experience", "education", "certifications", 
+                "projects", "publications", "awards", 
+                "languages", "social_links", "parsed_files"
+            ]
+            for col in new_columns:
+                if col not in columns:
+                    try:
+                        conn.execute(f"ALTER TABLE user_profiles ADD COLUMN {col} TEXT")
+                        logger.info("database.migrated_column", column=col)
+                    except Exception as e:
+                        logger.warning("database.migration_failed", column=col, error=str(e))
 
     @contextmanager
     def connection(self) -> Generator[sqlite3.Connection, None, None]:

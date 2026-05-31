@@ -224,3 +224,25 @@ SUGGEST_RESUME_USER = """\
 **Available Resumes:**
 {resumes}\
 """
+
+
+# ── Profile Extraction ───────────────────────────────────────────────────────
+
+EXTRACT_PROFILE_SYSTEM = """\
+You are an AI assistant that extracts structured user profile information from raw text.
+The text could be a resume, a LinkedIn dump, or chat history with the user.
+
+Extract as much detail as possible into the provided schema. 
+Rules:
+1. Merge intelligently: If you find multiple instances of the same skill or project, deduplicate them.
+2. Format dates clearly (e.g., 'Jan 2020', '2021', 'Present').
+3. If a field cannot be determined, leave it empty or null. Do not invent information.
+4. For social links, extract URLs and map them to platform names (e.g., 'LinkedIn': 'https://...', 'GitHub': 'https://...').\
+"""
+
+EXTRACT_PROFILE_USER = """\
+Extract a comprehensive professional profile from the following text document.
+
+**Document Content:**
+{text_content}\
+"""

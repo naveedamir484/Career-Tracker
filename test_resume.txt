@@ -1,0 +1,17 @@
+Naveed Amir
+Software Engineer
+naveed@example.com
++92 300 123 4567
+LinkedIn: linkedin.com/in/naveed
+GitHub: github.com/naveed
+
+Experience:
+Senior Software Engineer at Tech Corp
+Jan 2021 - Present
+- Built amazing stuff.
+
+Education:
+BS Computer Science at University of Tech
+2016 - 2020
+
+Skills: Python, React, LangGraph
