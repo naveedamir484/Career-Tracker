@@ -83,25 +83,10 @@ def classify_email_node(state: WorkflowState) -> dict:
             reasoning=f"LLM classification failed: {type(e).__name__}: {str(e)}",
         )
 
-    # Store email + classification in database
+    # Store classification in database
     try:
-        from career_tracker.models.email import EmailMessage
-
-        email_model = EmailMessage(
-            message_id=current_email["message_id"],
-            thread_id=current_email.get("thread_id", ""),
-            subject=current_email.get("subject", ""),
-            sender=current_email.get("sender", ""),
-            recipient=current_email.get("recipient", ""),
-            date=datetime.utcnow(),  # Will be parsed properly in production
-            body_text=current_email.get("body_text", ""),
-            body_html=current_email.get("body_html"),
-            labels=current_email.get("labels", []),
-            is_read=current_email.get("is_read", False),
-        )
-
         email_repo = EmailRepository()
-        email_repo.create(email_model, classification=result)
+        email_repo.update_classification(current_email["message_id"], classification=result)
 
         # Log audit event
         EventRepository().log(

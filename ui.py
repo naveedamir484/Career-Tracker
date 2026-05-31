@@ -13,8 +13,30 @@ import os
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
+try:
+    from zoneinfo import ZoneInfo
+except ImportError:
+    from backports.zoneinfo import ZoneInfo
 from pathlib import Path
+
+def _format_ist(date_str: str, date_only: bool = False) -> str:
+    """Convert UTC ISO string to IST (India Standard Time)."""
+    if not date_str:
+        return "—"
+    try:
+        dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        ist_dt = dt.astimezone(ZoneInfo("Asia/Kolkata"))
+        if date_only:
+            return ist_dt.strftime("%Y-%m-%d")
+        return ist_dt.strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        # Fallback to simple slicing if parsing fails
+        if date_only:
+            return str(date_str)[:10]
+        return str(date_str)[:16].replace("T", " ")
 
 # ── Make sure src/ is on the path ───────────────────────────────────────────
 ROOT = Path(__file__).resolve().parent
@@ -82,7 +104,7 @@ def load_dashboard():
         # Build recent activity string
         activity_lines = []
         for e in events:
-            ts = e.get("created_at", "")[:16].replace("T", " ")
+            ts = _format_ist(e.get("created_at", ""))
             activity_lines.append(f"[{ts}] {e['event_type']} — {e.get('entity_type','')} {e.get('entity_id','')[:8]}")
         activity = "\n".join(activity_lines) if activity_lines else "No activity yet."
 
@@ -234,6 +256,7 @@ def do_run(hours):
     _workflow_running = True
     import queue as Q
     import threading
+    import time
 
     log_q = Q.Queue()
     t = threading.Thread(target=_batch_worker, args=(int(hours), log_q), daemon=True)
@@ -242,18 +265,29 @@ def do_run(hours):
     lines = []
     try:
         while True:
-            try:
-                msg = log_q.get(timeout=0.3)
-            except Q.Empty:
-                # No new message yet — yield current state to keep UI alive
+            new_msgs = False
+            # Drain all available messages currently in the queue
+            while True:
+                try:
+                    # block slightly on the first read of this cycle to wait for data
+                    msg = log_q.get(timeout=0.1 if not new_msgs else 0)
+                except Q.Empty:
+                    break
+                
+                if msg is None:   # sentinel — worker finished
+                    yield "Done", "\n".join(lines)
+                    return
+                
+                lines.append(msg)
+                new_msgs = True
+                
+            if new_msgs:
                 yield "Running...", "\n".join(lines)
-                continue
-
-            if msg is None:   # sentinel — worker finished
+                
+            # If thread died for some reason, break
+            if not t.is_alive() and log_q.empty():
                 break
 
-            lines.append(msg)
-            yield "Running...", "\n".join(lines)
     finally:
         _workflow_running = False
 
@@ -266,10 +300,17 @@ def do_run(hours):
 
 import html as _html
 
-def _build_html_table(headers: list[str], rows: list[list[str]]) -> str:
-    """Build a styled HTML table string from headers and rows."""
+def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[str] | None = None, target_elem_id: str | None = None) -> str:
+    """Build a styled HTML table string from headers and rows.
+    
+    If row_ids and target_elem_id are provided, rows become clickable.
+    Clicking a row sets the value of the hidden Gradio Textbox (identified
+    by target_elem_id) and dispatches an 'input' event so Gradio picks it up.
+    """
     if not rows or (len(rows) == 1 and all(c == "" for c in rows[0])):
         return "<p style='color:#94a3b8; padding:12px;'>No data to display.</p>"
+
+    clickable = row_ids is not None and target_elem_id is not None
 
     lines = [
         '<div style="max-height:420px; overflow:auto; border:1px solid #334155; border-radius:8px;">',
@@ -282,12 +323,45 @@ def _build_html_table(headers: list[str], rows: list[list[str]]) -> str:
 
     for i, row in enumerate(rows):
         bg = "#0f172a" if i % 2 == 0 else "#1e293b"
-        lines.append(f'<tr style="background:{bg};">')
+        hover = "onmouseover=\"this.style.background='#334155'\" onmouseout=\"this.style.background='" + bg + "'\"" if clickable else ""
+        cursor = "cursor:pointer;" if clickable else ""
+        
+        if clickable and i < len(row_ids):
+            rid = _html.escape(str(row_ids[i]))
+            btn_id = target_elem_id.replace("-id", "-btn")
+            onclick = (
+                f"onclick=\"(function(row){{"
+                f"try {{"
+                f"  var el = document.querySelector('#{target_elem_id} textarea, #{target_elem_id} input');"
+                f"  if(el) {{"
+                f"    el.value = '{rid}';"
+                f"    el.dispatchEvent(new Event('input', {{bubbles: true}}));"
+                f"    el.dispatchEvent(new Event('change', {{bubbles: true}}));"
+                f"  }}"
+                f"  var btn = document.querySelector('#{btn_id}');"
+                f"  if(btn) btn.click();"
+                f"  document.querySelectorAll('[data-table-target={target_elem_id}]').forEach(function(r){{r.classList.remove('row-selected');}});"
+                f"  row.classList.add('row-selected');"
+                f"}} catch(e) {{ console.error('Table click error:', e); }}"
+                f"}})(this)\""
+            )
+        else:
+            onclick = ""
+            
+        lines.append(f'<tr data-table-target="{target_elem_id if clickable else ""}" style="background:{bg};{cursor}" {hover} {onclick}>')
         for cell in row:
             lines.append(f'<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{_html.escape(str(cell))}</td>')
         lines.append('</tr>')
 
     lines.append('</tbody></table></div>')
+    
+    # Add CSS for selected row highlight
+    if clickable:
+        lines.append(f"""<style>
+        tr.row-selected {{ background: #1d4ed8 !important; }}
+        tr.row-selected td {{ color: #ffffff !important; }}
+        </style>""")
+    
     return "\n".join(lines)
 
 
@@ -295,18 +369,27 @@ def _build_html_table(headers: list[str], rows: list[list[str]]) -> str:
 # APPROVALS
 # ════════════════════════════════════════════════════════════════════════════
 
-def load_approvals():
-    """Load pending approvals and return (html_str, status_msg)."""
+def load_approvals(status_filter: str = "PENDING_APPROVAL"):
+    """Load approvals by status and return (html_str, status_msg)."""
     try:
         db = _get_db()
-        rows = db.execute(
-            "SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
-            "WHERE status='PENDING_APPROVAL' ORDER BY created_at ASC"
-        )
+        if status_filter == "ALL":
+            rows = db.execute(
+                "SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
+                "ORDER BY created_at DESC"
+            )
+        else:
+            rows = db.execute(
+                "SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
+                "WHERE status=? ORDER BY created_at DESC",
+                (status_filter,)
+            )
+            
         if not rows:
-            return "<p style='color:#94a3b8;padding:12px;'>No pending approvals.</p>", "No pending approvals."
+            return "<p style='color:#94a3b8;padding:12px;'>No approvals found.</p>", "No approvals found."
 
         table_rows = []
+        row_ids = []
         for r in rows:
             payload = r.get("payload", "{}")
             try:
@@ -319,27 +402,31 @@ def load_approvals():
             subject = draft.get("subject", p.get("classification", {}).get("category", "—"))
             body_preview = draft.get("body", "")[:80] + "..." if draft.get("body") else "—"
 
+            short_id = r["id"][:8]
             table_rows.append([
-                r["id"][:8] + "...",
+                short_id + "...",
+                r["status"],
                 r["action_type"],
                 to,
                 subject,
                 body_preview,
-                r["created_at"][:16].replace("T", " "),
+                _format_ist(r["created_at"]),
             ])
+            row_ids.append(r["id"][:8])
 
-        html = _build_html_table(["ID", "Type", "To", "Subject", "Preview", "Created"], table_rows)
-        return html, f"{len(table_rows)} pending approval(s)"
+        html = _build_html_table(["ID", "Status", "Type", "To", "Subject", "Preview", "Created"], table_rows, row_ids=row_ids, target_elem_id="approval-hidden-id")
+        return html, f"{len(table_rows)} approval(s) found"
     except Exception as e:
         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
 
 
-def load_approval_detail_by_id(short_id: str):
+def load_approval_detail_by_id(selected_val: str):
     """Show full draft body by short approval ID."""
-    if not short_id or not short_id.strip():
-        return "*Enter an Approval ID above to see the full draft.*"
+    if not selected_val or not selected_val.strip():
+        return "*Click a row in the table above to preview.*"
 
-    short_id = short_id.strip().rstrip("...")
+    short_id = selected_val.strip()
+    
     try:
         db = _get_db()
         rows = db.execute(
@@ -382,12 +469,12 @@ def reject_action(approval_id_short: str, notes: str):
     """Reject an action by matching its short ID prefix."""
     return _review_action(approval_id_short, "REJECTED", notes)
 
-def _review_action(short_id: str, decision: str, notes: str):
+def _review_action(selected_val: str, decision: str, notes: str):
     """Find full ID from short prefix and update approval status."""
-    if not short_id or not short_id.strip():
-        return load_approvals()[0], "Please enter an Approval ID first."
+    if not selected_val or not selected_val.strip():
+        return load_approvals()[0], "Please select an Approval ID first."
 
-    short_id = short_id.strip().rstrip("...")
+    short_id = selected_val.split(" - ")[0].strip().rstrip("...")
     try:
         db = _get_db()
         rows = db.execute(
@@ -415,7 +502,7 @@ def _review_action(short_id: str, decision: str, notes: str):
         if decision == "APPROVED" and rows[0].get("action_type") == "send_email":
             msg += "\n[INFO] Email approved — run the workflow to send it."
 
-        new_html, _ = load_approvals()
+        new_html = load_approvals()[0]
         return new_html, msg
 
     except Exception as e:
@@ -427,7 +514,7 @@ def _review_action(short_id: str, decision: str, notes: str):
 # ════════════════════════════════════════════════════════════════════════════
 
 def load_applications(status_filter: str = "ALL", search: str = ""):
-    """Load applications and return (html_str, status_msg)."""
+    """Load applications and return (html_str, status_msg, dropdown_update)."""
     try:
         db = _get_db()
 
@@ -450,22 +537,67 @@ def load_applications(status_filter: str = "ALL", search: str = ""):
         rows = db.execute(sql, tuple(params))
 
         table_rows = []
+        row_ids = []
         for r in rows:
+            short_id = r.get("id", "")[:8]
             table_rows.append([
                 r.get("company", "—"),
                 r.get("role", "—"),
                 r.get("status", "—"),
                 r.get("location", "—"),
                 r.get("salary_range", "—"),
-                (r.get("applied_at") or "—")[:10],
-                (r.get("updated_at") or "—")[:10],
-                r.get("id", "")[:8] + "...",
+                _format_ist(r.get("applied_at"), date_only=True) if r.get("applied_at") else "—",
+                _format_ist(r.get("updated_at"), date_only=True) if r.get("updated_at") else "—",
+                short_id + "...",
             ])
+            row_ids.append(short_id)
 
-        html = _build_html_table(["Company", "Role", "Status", "Location", "Salary", "Applied", "Updated", "ID"], table_rows)
+        html = _build_html_table(["Company", "Role", "Status", "Location", "Salary", "Applied", "Updated", "ID"], table_rows, row_ids=row_ids, target_elem_id="app-hidden-id")
         return html, f"{len(table_rows)} application(s)"
     except Exception as e:
         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
+
+
+def load_app_detail_by_id(selected_val: str):
+    """Show full application details by short ID."""
+    if not selected_val or not selected_val.strip():
+        return "*Click a row in the table above to see full details.*"
+
+    short_id = selected_val.strip()
+    try:
+        db = _get_db()
+        rows = db.execute("SELECT * FROM applications WHERE id LIKE ?", (f"{short_id}%",))
+        if not rows:
+            return f"No application found with ID starting with '{short_id}'."
+        r = rows[0]
+        app_id = r["id"]
+
+        # Get associated events
+        events = _get_event_repo().get_timeline("application", app_id)
+
+        lines = [
+            f"## {r['company']} — {r['role']}",
+            "",
+            f"**Full ID:** `{app_id}`",
+            f"**Status:** `{r['status']}`",
+            f"**Location:** {r.get('location') or '—'}",
+            f"**Salary:** {r.get('salary_range') or '—'}",
+            f"**URL:** {r.get('url') or '—'}",
+            f"**Applied:** {_format_ist(r.get('applied_at'), date_only=True) if r.get('applied_at') else '—'}",
+            f"**Notes:** {r.get('notes') or '—'}",
+            "",
+            "### Job Description",
+            r.get("job_description") or "—",
+            "",
+            f"### Timeline ({len(events)} events)",
+        ]
+        for e in events[-10:]:
+            ts = _format_ist(e.get("created_at", ""))
+            lines.append(f"- `[{ts}]` **{e['event_type']}**")
+
+        return "\n".join(lines)
+    except Exception as e:
+        return f"Error: {e}"
 
 
 
@@ -478,7 +610,12 @@ def load_emails(category_filter: str = "ALL", limit: int = 50):
     try:
         db = _get_db()
 
-        if category_filter and category_filter != "ALL":
+        if category_filter == "VALID (Picked)":
+            rows = db.execute(
+                "SELECT * FROM emails WHERE category != 'IGNORE' AND category IS NOT NULL ORDER BY date DESC LIMIT ?",
+                (limit,)
+            )
+        elif category_filter and category_filter != "ALL":
             rows = db.execute(
                 "SELECT * FROM emails WHERE category=? ORDER BY date DESC LIMIT ?",
                 (category_filter, limit)
@@ -490,19 +627,125 @@ def load_emails(category_filter: str = "ALL", limit: int = 50):
             )
 
         table_rows = []
+        row_ids = []
         for r in rows:
+            full_id = str(r.get("id", ""))
+                
             table_rows.append([
-                (r.get("date") or "")[:16].replace("T", " "),
+                _format_ist(r.get("date") or ""),
                 r.get("sender", "—")[:40],
                 r.get("subject", "—")[:60],
                 r.get("category") or "—",
                 f"{(r.get('classification_confidence') or 0):.0%}",
             ])
+            row_ids.append(full_id)
 
-        html = _build_html_table(["Date", "From", "Subject", "Category", "Confidence"], table_rows)
+        html = _build_html_table(["Date", "From", "Subject", "Category", "Confidence"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id")
         return html, f"{len(table_rows)} email(s)"
     except Exception as e:
         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
+
+def load_email_detail_by_id(selected_val: str):
+    """Show full email details by ID."""
+    print(f"DEBUG: load_email_detail_by_id triggered with value: '{selected_val}'")
+    if not selected_val or not selected_val.strip():
+        return "<p style='color:#94a3b8; font-style:italic;'>Click a row in the table above to see full details.</p>"
+
+    email_id = selected_val.strip()
+    try:
+        db = _get_db()
+        rows = db.execute("SELECT * FROM emails WHERE id = ?", (email_id,))
+        if not rows:
+            return f"No email found with ID '{email_id}'."
+        r = rows[0]
+
+        body_html = r.get("body_html")
+        body_text = r.get("body_text")
+        
+        import html as _html_lib
+        
+        if body_html and body_html.strip():
+            body_content = body_html
+        elif body_text and body_text.strip():
+            body_content = f"<pre style='white-space: pre-wrap; font-family: sans-serif; padding: 10px;'>{_html_lib.escape(body_text)}</pre>"
+        else:
+            body_content = "<p><i>(No body content)</i></p>"
+
+        # Use an iframe with srcdoc to isolate the email's HTML/CSS from the Gradio UI
+        iframe_src = _html_lib.escape(body_content)
+        
+        # Add unique timestamp so Gradio always sees fresh content and re-renders
+        import time as _time
+        unique_ts = _time.time()
+        
+        html_str = f"""
+        <!-- ts={unique_ts} -->
+        <div style="padding: 16px; border: 1px solid var(--border-color-primary, #e2e8f0); border-radius: 8px; background: var(--background-fill-primary, transparent);">
+            <h2 style="margin-top: 0; color: var(--body-text-color, inherit);">{_html_lib.escape(r.get('subject') or '(No Subject)')}</h2>
+            <div style="margin-bottom: 16px; color: var(--body-text-color-subdued, #64748b); font-size: 0.9em; line-height: 1.5;">
+                <div><strong style="color: var(--body-text-color, inherit);">From:</strong> {_html_lib.escape(r.get('sender', '—'))}</div>
+                <div><strong style="color: var(--body-text-color, inherit);">To:</strong> {_html_lib.escape(r.get('recipient', '—'))}</div>
+                <div><strong style="color: var(--body-text-color, inherit);">Date:</strong> {_format_ist(r.get('date') or '')}</div>
+                <div><strong style="color: var(--body-text-color, inherit);">Category:</strong> {_html_lib.escape(r.get('category') or 'UNPROCESSED')}</div>
+            </div>
+            <hr style="border: 0; border-top: 1px solid var(--border-color-primary, #e2e8f0); margin: 16px 0;" />
+            <iframe srcdoc="{iframe_src}" style="width: 100%; height: 600px; border: none; background: #ffffff; border-radius: 4px;"></iframe>
+        </div>
+        """
+        return html_str
+    except Exception as e:
+        return f"<p style='color:red;'>Error loading email: {e}</p>"
+
+def sync_and_load_emails(category_filter: str = "ALL", limit: int = 50):
+    """Sync emails from Gmail to local DB, then load them."""
+    try:
+        from career_tracker.mcp_servers.gmail_server import fetch_recent_emails
+        from career_tracker.models.email import EmailMessage
+        from email.utils import parsedate_to_datetime
+        
+        settings = _get_settings()
+        hours = getattr(settings, "email_lookback_hours", 24)
+        
+        # Fetch from Gmail
+        result = fetch_recent_emails(hours=hours, max_results=50)
+        emails = result.get("emails", [])
+        
+        # Save to DB
+        repo = _get_email_repo()
+        new_count = 0
+        for email_data in emails:
+            if not repo.exists(email_data["message_id"]):
+                # Parse date
+                try:
+                    from email.utils import parsedate_to_datetime
+                    from datetime import datetime
+                    dt = parsedate_to_datetime(email_data["date"]) if email_data.get("date") else datetime.utcnow()
+                except Exception:
+                    from datetime import datetime
+                    dt = datetime.utcnow()
+                    
+                msg = EmailMessage(
+                    message_id=email_data["message_id"],
+                    thread_id=email_data.get("thread_id", ""),
+                    subject=email_data.get("subject", ""),
+                    sender=email_data.get("sender", ""),
+                    recipient=email_data.get("recipient", ""),
+                    date=dt,
+                    body_text=email_data.get("body_text", ""),
+                    body_html=email_data.get("body_html"),
+                    labels=email_data.get("labels", []),
+                    is_read=email_data.get("is_read", False)
+                )
+                repo.create(msg)
+                new_count += 1
+                
+        # Load table
+        html, msg = load_emails(category_filter, limit)
+        return html, f"Synced {new_count} new emails. " + msg
+        
+    except Exception as e:
+        html, msg = load_emails(category_filter, limit)
+        return html, f"Sync Error: {e}. " + msg
 
 
 # ════════════════════════════════════════════════════════════════════════════
@@ -954,6 +1197,7 @@ body { font-family: 'Segoe UI', sans-serif; }
 /* Chat panel */
 #chat-panel { border-left: 2px solid #334155; padding-left: 12px; }
 #chat-col .label-wrap { display: none; }
+.hidden-textbox { display: none !important; }
 #chat-send  { background: #6366f1 !important; color: white !important; }
 """
 
@@ -1014,43 +1258,60 @@ with gr.Blocks(title="Career Tracker") as app:
             with gr.Tab("Approvals") as tab_approvals:
                 gr.Markdown("### Review AI-Generated Drafts\nPaste an Approval ID below to preview the full draft. No email is sent until you approve it.")
 
+                with gr.Row():
+                    approval_status_filter = gr.Dropdown(["PENDING_APPROVAL", "APPROVED", "REJECTED", "ALL"], value="PENDING_APPROVAL", label="Filter by Status")
+                    refresh_approvals_btn = gr.Button("Refresh", variant="secondary")
+
                 approvals_status = gr.Markdown("Loading...")
                 approvals_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
-                approval_detail = gr.Markdown("*Enter an Approval ID above to see the full draft.*")
+
+                # Hidden textbox and button that receive the clicked row ID via JS
+                approval_id_input = gr.Textbox(value="", elem_id="approval-hidden-id", elem_classes="hidden-textbox")
+                approval_hidden_btn = gr.Button("Hidden", elem_id="approval-hidden-btn", elem_classes="hidden-textbox")
+                approval_detail = gr.Markdown("*Click a row in the table above to preview.*")
 
                 with gr.Row():
-                    approval_id_input = gr.Textbox(label="Approval ID (paste from table)", placeholder="e.g. abc12345")
                     notes_input       = gr.Textbox(label="Notes (optional)")
 
                 with gr.Row():
-                    preview_btn = gr.Button("Preview Draft", variant="secondary")
                     approve_btn = gr.Button("Approve & Queue Send", variant="primary", elem_id="approve-btn")
                     reject_btn  = gr.Button("Reject", variant="stop", elem_id="reject-btn")
-                    refresh_approvals_btn = gr.Button("Refresh", variant="secondary")
 
                 action_status = gr.Textbox(label="Result", interactive=False)
 
-                def refresh_approvals_fn():
-                    html, msg = load_approvals()
+                def refresh_approvals_fn(status):
+                    html, msg = load_approvals(status)
                     return html, msg
 
-                refresh_approvals_btn.click(refresh_approvals_fn, outputs=[approvals_table, approvals_status])
-                tab_approvals.select(refresh_approvals_fn, outputs=[approvals_table, approvals_status])
+                refresh_approvals_btn.click(refresh_approvals_fn, inputs=[approval_status_filter], outputs=[approvals_table, approvals_status])
+                approval_status_filter.change(refresh_approvals_fn, inputs=[approval_status_filter], outputs=[approvals_table, approvals_status])
+                tab_approvals.select(lambda: load_approvals("PENDING_APPROVAL"), outputs=[approvals_table, approvals_status])
 
-                preview_btn.click(
+                approval_hidden_btn.click(
                     load_approval_detail_by_id,
                     inputs=[approval_id_input],
                     outputs=[approval_detail]
                 )
 
+                # Wrap action so table reloads with current filter
+                def approve_wrapper(short_id, notes, status):
+                    _, msg = approve_action(short_id, notes)
+                    html, tmsg = load_approvals(status)
+                    return html, f"{msg}\n{tmsg}"
+                    
+                def reject_wrapper(short_id, notes, status):
+                    _, msg = reject_action(short_id, notes)
+                    html, tmsg = load_approvals(status)
+                    return html, f"{msg}\n{tmsg}"
+
                 approve_btn.click(
-                    approve_action,
-                    inputs=[approval_id_input, notes_input],
+                    approve_wrapper,
+                    inputs=[approval_id_input, notes_input, approval_status_filter],
                     outputs=[approvals_table, action_status]
                 )
                 reject_btn.click(
-                    reject_action,
-                    inputs=[approval_id_input, notes_input],
+                    reject_wrapper,
+                    inputs=[approval_id_input, notes_input, approval_status_filter],
                     outputs=[approvals_table, action_status]
                 )
 
@@ -1066,6 +1327,11 @@ with gr.Blocks(title="Career Tracker") as app:
                 apps_status = gr.Markdown("Loading...")
                 apps_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Search to load.</p>")
 
+                # Hidden textbox and button that receive the clicked row ID via JS
+                app_id_input = gr.Textbox(value="", elem_id="app-hidden-id", elem_classes="hidden-textbox")
+                app_hidden_btn = gr.Button("Hidden", elem_id="app-hidden-btn", elem_classes="hidden-textbox")
+                app_detail = gr.Markdown("*Click a row in the table above to see full details.*")
+
                 def refresh_apps(status, search):
                     html, msg = load_applications(status, search)
                     return html, msg
@@ -1074,25 +1340,48 @@ with gr.Blocks(title="Career Tracker") as app:
                 status_filter.change(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
                 tab_applications.select(lambda: load_applications(), outputs=[apps_table, apps_status])
 
-            # ── EMAILS ───────────────────────────────────────────────────────
-            with gr.Tab("Emails") as tab_emails:
-                gr.Markdown("### Processed Emails")
+                app_hidden_btn.click(
+                    load_app_detail_by_id,
+                    inputs=[app_id_input],
+                    outputs=[app_detail]
+                )
+
+            # ── INBOX ──────────────────────────────────────────────────────────────
+            with gr.Tab("Inbox") as tab_emails:
+                gr.Markdown("### Inbox (Processed Emails)")
 
                 with gr.Row():
-                    cat_filter  = gr.Dropdown(choices=EMAIL_CATEGORIES, value="ALL", label="Category", scale=1)
+                    filter_choices = ["ALL", "VALID (Picked)"] + [c for c in EMAIL_CATEGORIES if c not in ("ALL",)]
+                    cat_filter  = gr.Dropdown(choices=filter_choices, value="ALL", label="Filter / Category", scale=1)
                     email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=2)
                     refresh_email_btn = gr.Button("Refresh", scale=1)
 
                 emails_status = gr.Markdown("Loading...")
                 emails_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
 
+                # Hidden textbox and button that receive the clicked row ID via JS
+                email_id_input = gr.Textbox(value="", elem_id="email-hidden-id", elem_classes="hidden-textbox")
+                email_hidden_btn = gr.Button("Hidden", elem_id="email-hidden-btn", elem_classes="hidden-textbox")
+                email_detail = gr.HTML("<p style='color:#94a3b8; font-style:italic;'>Click a row in the table above to see full details.</p>")
+
                 def refresh_emails(cat, lim):
                     html, msg = load_emails(cat, int(lim))
                     return html, msg
+                    
+                def sync_emails(cat, lim):
+                    html, msg = sync_and_load_emails(cat, int(lim))
+                    return html, msg
 
-                refresh_email_btn.click(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
+                refresh_email_btn.click(sync_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
                 cat_filter.change(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
                 tab_emails.select(lambda: load_emails(), outputs=[emails_table, emails_status])
+
+                # Use the hidden button click as the primary trigger since Textbox programmatic changes can be ignored
+                email_hidden_btn.click(
+                    load_email_detail_by_id,
+                    inputs=[email_id_input],
+                    outputs=[email_detail]
+                )
 
             # ── SETTINGS ─────────────────────────────────────────────────────
             with gr.Tab("Settings"):

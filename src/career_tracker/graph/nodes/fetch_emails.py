@@ -37,36 +37,18 @@ def _looks_like_recruitment(email: dict) -> bool:
 
 
 def fetch_emails_node(state: WorkflowState) -> dict:
-    """Fetch recent emails from Gmail and add new unseen ones to state.
+    """Fetch unprocessed emails from the local database.
 
-    Returns detailed funnel counts:
-      total_in_window → already_seen (skip) → new → recruitment-related
+    Returns stats for processing:
+      total unprocessed -> emails
     """
     logger.info("node.fetch_emails.start")
 
     settings = get_settings()
-    hours = getattr(settings, "email_lookback_hours", 24)
-
+    
     try:
-        result = fetch_recent_emails(hours=hours, max_results=50)
-    except FileNotFoundError as e:
-        logger.error("node.fetch_emails.no_credentials", error=str(e))
-        return {
-            "errors": [{
-                "node": "fetch_emails",
-                "error_type": "FileNotFoundError",
-                "message": str(e),
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-                "retryable": False,
-            }],
-            "fetch_stats": {
-                "total_in_window": 0, "already_seen": 0,
-                "new_emails": 0, "recruitment_emails": 0,
-                "hours": hours,
-            },
-            "current_node": "fetch_emails",
-            "should_continue": False,
-        }
+        email_repo = EmailRepository()
+        unprocessed_rows = email_repo.get_unprocessed(limit=50)
     except Exception as e:
         logger.error("node.fetch_emails.error", error=str(e), error_type=type(e).__name__)
         return {
@@ -80,41 +62,41 @@ def fetch_emails_node(state: WorkflowState) -> dict:
             "fetch_stats": {
                 "total_in_window": 0, "already_seen": 0,
                 "new_emails": 0, "recruitment_emails": 0,
-                "hours": hours,
+                "hours": 0,
             },
             "current_node": "fetch_emails",
             "should_continue": False,
         }
 
-    all_emails        = result.get("emails", [])
-    total_in_window   = result.get("total_in_window", len(all_emails))
-    unread_count      = result.get("unread_count", 0)
-
-    # Deduplicate against the database
-    email_repo  = EmailRepository()
-    new_emails  = []
-    already_seen = 0
-
-    for email_data in all_emails:
-        if email_repo.exists(email_data["message_id"]):
-            already_seen += 1
-            logger.debug(
-                "node.fetch_emails.skipping_known",
-                message_id=email_data["message_id"],
-            )
-        else:
-            new_emails.append(email_data)
-
-    # Quick recruitment heuristic on new emails
-    recruitment_emails = [e for e in new_emails if _looks_like_recruitment(e)]
+    import json
+    new_emails = []
+    for r in unprocessed_rows:
+        try:
+            labels = json.loads(r["labels"]) if r.get("labels") else []
+        except:
+            labels = []
+            
+        email_dict = {
+            "message_id": r["id"],
+            "thread_id": r.get("thread_id", ""),
+            "subject": r.get("subject", ""),
+            "sender": r.get("sender", ""),
+            "recipient": r.get("recipient", ""),
+            "date": r.get("date", ""),
+            "body_text": r.get("body_text", ""),
+            "body_html": r.get("body_html"),
+            "labels": labels,
+            "is_read": bool(r.get("is_read")),
+        }
+        new_emails.append(email_dict)
 
     fetch_stats = {
-        "total_in_window":   total_in_window,
-        "unread_count":      unread_count,
-        "already_seen":      already_seen,
+        "total_in_window":   len(new_emails),
+        "unread_count":      sum(1 for e in new_emails if not e["is_read"]),
+        "already_seen":      0,
         "new_emails":        len(new_emails),
-        "recruitment_emails": len(recruitment_emails),
-        "hours":             hours,
+        "recruitment_emails": 0,  # calculated later if needed
+        "hours":             0,
     }
 
     logger.info("node.fetch_emails.complete", **fetch_stats)
