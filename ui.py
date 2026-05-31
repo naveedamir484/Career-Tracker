@@ -2802,7 +2802,7 @@ body { font-family: 'Segoe UI', sans-serif; }
 /* Floating AI Assistant Overlay */
 #floating-chat-btn {
     position: fixed !important;
-    bottom: 30px !important;
+    top: 30px !important;
     right: 30px !important;
     width: 65px !important;
     height: 65px !important;
@@ -3080,6 +3080,398 @@ with gr.Blocks(title="Career Tracker") as app:
                     )
                     app.load(load_settings, outputs=[api_key_field, api_base_field, model_field, poll_field, save_status])
 
+
+                # ── Connected Accounts ────────────────────────────────────────
+
+                def _get_all_token_paths():
+                    """Return list of (token_path, source_label) for all token files."""
+                    import os
+                    data_dir = os.path.abspath("data")
+                    paths = []
+
+                    # Legacy single token
+                    legacy = os.path.join(data_dir, "token.json")
+                    if os.path.exists(legacy):
+                        paths.append((legacy, "primary"))
+
+                    # Multi-account tokens
+                    tokens_dir = os.path.join(data_dir, "tokens")
+                    if os.path.isdir(tokens_dir):
+                        for fname in sorted(os.listdir(tokens_dir)):
+                            if fname.endswith(".json"):
+                                paths.append((os.path.join(tokens_dir, fname), "multi"))
+                    return paths
+
+                def _read_account_info(token_path):
+                    """Read a single token file and return account info dict."""
+                    import os, json
+                    from datetime import datetime, timezone
+
+                    with open(token_path, "r") as f:
+                        token_data = json.load(f)
+
+                    # Get email address
+                    email_addr = ""
+                    try:
+                        from google.oauth2.credentials import Credentials
+                        creds = Credentials.from_authorized_user_file(token_path)
+                        if creds and creds.valid:
+                            from googleapiclient.discovery import build
+                            service = build("gmail", "v1", credentials=creds)
+                            profile = service.users().getProfile(userId="me").execute()
+                            email_addr = profile.get("emailAddress", "")
+                        elif creds and creds.expired and creds.refresh_token:
+                            # Try to refresh first
+                            from google.auth.transport.requests import Request
+                            creds.refresh(Request())
+                            # Save refreshed token
+                            with open(token_path, "w") as f:
+                                f.write(creds.to_json())
+                            from googleapiclient.discovery import build
+                            service = build("gmail", "v1", credentials=creds)
+                            profile = service.users().getProfile(userId="me").execute()
+                            email_addr = profile.get("emailAddress", "")
+                        else:
+                            email_addr = "(re-authentication required)"
+                    except Exception:
+                        email_addr = token_data.get("client_id", "Unknown")
+
+                    # Token age
+                    token_mtime = os.path.getmtime(token_path)
+                    token_age = datetime.now(timezone.utc) - datetime.fromtimestamp(token_mtime, tz=timezone.utc)
+                    age_str = f"{token_age.days}d ago" if token_age.days > 0 else f"{token_age.seconds // 3600}h ago"
+
+                    # Scopes
+                    scopes = token_data.get("scopes", [])
+                    has_send = any("send" in s for s in scopes)
+                    has_read = any("readonly" in s or "modify" in s for s in scopes)
+
+                    # Status
+                    try:
+                        from google.oauth2.credentials import Credentials as _C
+                        _c = _C.from_authorized_user_file(token_path)
+                        if _c.valid:
+                            status_label, status_color = "Active", "#22c55e"
+                        elif _c.expired and _c.refresh_token:
+                            status_label, status_color = "Expired (auto-refresh)", "#f59e0b"
+                        else:
+                            status_label, status_color = "Re-auth needed", "#ef4444"
+                    except Exception:
+                        status_label, status_color = "Unknown", "#64748b"
+
+                    return {
+                        "email": email_addr,
+                        "provider": "Gmail",
+                        "status_label": status_label,
+                        "status_color": status_color,
+                        "age_str": age_str,
+                        "has_send": has_send,
+                        "has_read": has_read,
+                        "token_path": token_path,
+                    }
+
+                def _load_connected_accounts():
+                    """Build HTML showing all connected Gmail accounts."""
+                    import os
+                    import html as _h
+
+                    data_dir = os.path.abspath("data")
+                    creds_path = os.path.join(data_dir, "credentials.json")
+                    token_paths = _get_all_token_paths()
+
+                    accounts = []
+                    seen_emails = set()
+                    for tpath, source in token_paths:
+                        try:
+                            info = _read_account_info(tpath)
+                            # Dedup by email
+                            if info["email"] in seen_emails:
+                                continue
+                            seen_emails.add(info["email"])
+                            info["source"] = source
+                            accounts.append(info)
+                        except Exception as e:
+                            accounts.append({
+                                "email": f"Error: {e}",
+                                "provider": "Gmail",
+                                "status_label": "Error",
+                                "status_color": "#ef4444",
+                                "age_str": "",
+                                "has_send": False,
+                                "has_read": False,
+                                "token_path": tpath,
+                                "source": source,
+                            })
+
+                    if not accounts:
+                        has_creds = os.path.exists(creds_path)
+                        if has_creds:
+                            return (
+                                "<div style='text-align:center;padding:28px;'>"
+                                "<div style='color:#94a3b8;font-size:0.95em;margin-bottom:12px;'>"
+                                "No accounts connected yet.</div>"
+                                "<div style='color:#64748b;font-size:0.82em;'>"
+                                "Click <b>Add Gmail Account</b> below to authenticate.</div>"
+                                "</div>"
+                            )
+                        else:
+                            return (
+                                "<div style='text-align:center;padding:28px;'>"
+                                "<div style='color:#ef4444;font-size:0.95em;margin-bottom:8px;'>"
+                                "No Gmail credentials found.</div>"
+                                "<div style='color:#64748b;font-size:0.82em;'>"
+                                "Download <b>credentials.json</b> from Google Cloud Console "
+                                "and place it in <code>data/</code> first.</div>"
+                                "</div>"
+                            )
+
+                    cards = []
+                    for acc in accounts:
+                        email_esc = _h.escape(acc["email"])
+                        s_label = _h.escape(acc["status_label"])
+                        s_color = acc["status_color"]
+                        age = _h.escape(acc["age_str"])
+                        tpath_esc = _h.escape(os.path.basename(acc.get("token_path", "")))
+                        source_tag = ""
+                        if acc.get("source") == "primary":
+                            source_tag = (
+                                "<span style='font-size:0.68em;background:rgba(99,102,241,0.12);"
+                                "color:#818cf8;padding:1px 7px;border-radius:10px;margin-left:6px;'>Primary</span>"
+                            )
+
+                        perm_badges = ""
+                        if acc["has_read"]:
+                            perm_badges += (
+                                "<span style='font-size:0.73em;background:rgba(56,189,248,0.1);"
+                                "color:#38bdf8;padding:2px 8px;border-radius:12px;margin-right:5px;'>Read</span>"
+                            )
+                        if acc["has_send"]:
+                            perm_badges += (
+                                "<span style='font-size:0.73em;background:rgba(139,92,246,0.1);"
+                                "color:#a78bfa;padding:2px 8px;border-radius:12px;margin-right:5px;'>Send</span>"
+                            )
+
+                        cards.append(
+                            "<div style='padding:16px 18px;margin-bottom:10px;"
+                            "background:linear-gradient(135deg,rgba(56,189,248,0.04),rgba(139,92,246,0.04));"
+                            "border:1px solid rgba(56,189,248,0.15);border-radius:10px;'>"
+                            # Top row: icon + email + status
+                            "<div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;'>"
+                            "<div style='display:flex;align-items:center;gap:10px;'>"
+                            "<div style='width:36px;height:36px;border-radius:8px;"
+                            "background:rgba(234,67,53,0.1);display:flex;align-items:center;"
+                            "justify-content:center;font-size:1.1em;color:#ea4335;font-weight:700;'>G</div>"
+                            "<div>"
+                            "<div style='font-weight:600;font-size:0.95em;"
+                            "color:var(--body-text-color,#e2e8f0);'>"
+                            + email_esc + source_tag + "</div>"
+                            "<div style='font-size:0.78em;color:#64748b;margin-top:1px;'>Gmail Account</div>"
+                            "</div></div>"
+                            "<div style='display:flex;align-items:center;gap:6px;'>"
+                            "<span style='width:8px;height:8px;border-radius:50%;"
+                            "background:" + s_color + ";display:inline-block;'></span>"
+                            "<span style='font-size:0.8em;color:" + s_color + ";"
+                            "font-weight:600;'>" + s_label + "</span>"
+                            "</div></div>"
+                            # Bottom row: badges + token age
+                            "<div style='display:flex;gap:12px;align-items:center;flex-wrap:wrap;'>"
+                            + perm_badges +
+                            "<span style='font-size:0.73em;color:#64748b;'>Token refreshed " + age + "</span>"
+                            "<span style='font-size:0.68em;color:#475569;'>" + tpath_esc + "</span>"
+                            "</div></div>"
+                        )
+
+                    return "<div style='margin-top:4px;'>" + "".join(cards) + "</div>"
+
+                def _add_gmail_account():
+                    """Run OAuth flow for a new Gmail account, save token, return updated HTML."""
+                    import os, json
+
+                    data_dir = os.path.abspath("data")
+                    creds_path = os.path.join(data_dir, "credentials.json")
+
+                    if not os.path.exists(creds_path):
+                        return (
+                            _load_connected_accounts(),
+                            "credentials.json not found in data/. Download it from Google Cloud Console first."
+                        )
+
+                    try:
+                        from google_auth_oauthlib.flow import InstalledAppFlow
+                        from googleapiclient.discovery import build
+
+                        scopes = [
+                            "https://www.googleapis.com/auth/gmail.readonly",
+                            "https://www.googleapis.com/auth/gmail.send",
+                            "https://www.googleapis.com/auth/gmail.modify",
+                        ]
+
+                        flow = InstalledAppFlow.from_client_secrets_file(creds_path, scopes)
+                        creds = flow.run_local_server(port=0, open_browser=True)
+
+                        # Get account email
+                        service = build("gmail", "v1", credentials=creds)
+                        profile = service.users().getProfile(userId="me").execute()
+                        email_addr = profile.get("emailAddress", "unknown")
+
+                        # Save to tokens directory
+                        tokens_dir = os.path.join(data_dir, "tokens")
+                        os.makedirs(tokens_dir, exist_ok=True)
+
+                        # Sanitize email for filename
+                        safe_name = email_addr.replace("@", "_at_").replace(".", "_")
+                        token_file = os.path.join(tokens_dir, f"{safe_name}.json")
+                        with open(token_file, "w") as f:
+                            f.write(creds.to_json())
+
+                        return (
+                            _load_connected_accounts(),
+                            f"Successfully connected: {email_addr}"
+                        )
+                    except Exception as e:
+                        return (
+                            _load_connected_accounts(),
+                            f"Authentication failed: {e}"
+                        )
+
+                def _remove_gmail_account(email_to_remove):
+                    """Remove a connected account's token file."""
+                    import os, re as _re
+
+                    if not email_to_remove or not email_to_remove.strip():
+                        return _load_connected_accounts(), "Select an account to remove."
+
+                    email = email_to_remove.strip()
+                    data_dir = os.path.abspath("data")
+                    removed = False
+
+                    # Check tokens directory
+                    tokens_dir = os.path.join(data_dir, "tokens")
+                    if os.path.isdir(tokens_dir):
+                        for fname in os.listdir(tokens_dir):
+                            if fname.endswith(".json"):
+                                fpath = os.path.join(tokens_dir, fname)
+                                try:
+                                    info = _read_account_info(fpath)
+                                    if info["email"] == email:
+                                        os.remove(fpath)
+                                        removed = True
+                                        break
+                                except Exception:
+                                    continue
+
+                    # Check legacy token
+                    if not removed:
+                        legacy = os.path.join(data_dir, "token.json")
+                        if os.path.exists(legacy):
+                            try:
+                                info = _read_account_info(legacy)
+                                if info["email"] == email:
+                                    os.remove(legacy)
+                                    removed = True
+                            except Exception:
+                                pass
+
+                    if removed:
+                        return _load_connected_accounts(), f"Removed account: {email}"
+                    else:
+                        return _load_connected_accounts(), f"Account not found: {email}"
+
+                with gr.Accordion("Connected Accounts", open=True):
+                    accounts_html = gr.HTML(
+                        "<p style='color:#94a3b8;padding:12px;'>Loading account info...</p>"
+                    )
+                    with gr.Row():
+                        add_account_btn = gr.Button(
+                            "Add Gmail Account", variant="primary", scale=2
+                        )
+                        refresh_accounts_btn = gr.Button(
+                            "Refresh Status", variant="secondary", scale=1
+                        )
+                    add_account_status = gr.Textbox(
+                        label="Status", interactive=False, lines=1
+                    )
+
+                    gr.Markdown("---")
+                    with gr.Row():
+                        remove_account_email = gr.Dropdown(
+                            choices=[], value=None,
+                            label="Remove Account",
+                            allow_custom_value=True, scale=3
+                        )
+                        remove_account_btn = gr.Button(
+                            "Remove", variant="stop", scale=1
+                        )
+
+                    # Wire events
+                    def _refresh_and_choices():
+                        """Refresh account list and populate remove dropdown."""
+                        html = _load_connected_accounts()
+                        # Build email choices for remove dropdown
+                        paths = _get_all_token_paths()
+                        emails = []
+                        seen = set()
+                        for tpath, _ in paths:
+                            try:
+                                info = _read_account_info(tpath)
+                                if info["email"] not in seen and "@" in info["email"]:
+                                    emails.append(info["email"])
+                                    seen.add(info["email"])
+                            except Exception:
+                                continue
+                        return html, gr.update(choices=emails, value=None)
+
+                    refresh_accounts_btn.click(
+                        _refresh_and_choices,
+                        outputs=[accounts_html, remove_account_email]
+                    )
+                    app.load(
+                        _refresh_and_choices,
+                        outputs=[accounts_html, remove_account_email]
+                    )
+
+                    def _on_add_account():
+                        html, msg = _add_gmail_account()
+                        paths = _get_all_token_paths()
+                        emails = []
+                        seen = set()
+                        for tpath, _ in paths:
+                            try:
+                                info = _read_account_info(tpath)
+                                if info["email"] not in seen and "@" in info["email"]:
+                                    emails.append(info["email"])
+                                    seen.add(info["email"])
+                            except Exception:
+                                continue
+                        return html, msg, gr.update(choices=emails, value=None)
+
+                    add_account_btn.click(
+                        _on_add_account,
+                        outputs=[accounts_html, add_account_status, remove_account_email]
+                    )
+
+                    def _on_remove_account(email):
+                        html, msg = _remove_gmail_account(email)
+                        paths = _get_all_token_paths()
+                        emails = []
+                        seen = set()
+                        for tpath, _ in paths:
+                            try:
+                                info = _read_account_info(tpath)
+                                if info["email"] not in seen and "@" in info["email"]:
+                                    emails.append(info["email"])
+                                    seen.add(info["email"])
+                            except Exception:
+                                continue
+                        return html, msg, gr.update(choices=emails, value=None)
+
+                    remove_account_btn.click(
+                        _on_remove_account,
+                        inputs=[remove_account_email],
+                        outputs=[accounts_html, add_account_status, remove_account_email]
+                    )
+
+
                 # ── Factory Reset ─────────────────────────────────────────
                 def reset_application_data():
                     try:
@@ -3124,7 +3516,7 @@ with gr.Blocks(title="Career Tracker") as app:
                         return f"Error during reset: {str(e)}"
 
                 with gr.Accordion("Factory Reset", open=False):
-                    gr.Markdown("⚠️ **Warning:** This will delete all your local database records, cached emails, AI memory, and Gmail tokens. It cannot be undone. You will need to re-initialize the app afterwards.")
+                    gr.Markdown("Warning: This will delete all your local database records, cached emails, AI memory, and Gmail tokens. It cannot be undone. You will need to re-initialize the app afterwards.")
                     reset_btn = gr.Button("Reset Application Data", variant="stop")
                     reset_status = gr.Textbox(label="Reset Status", interactive=False)
                     
@@ -3134,6 +3526,7 @@ with gr.Blocks(title="Career Tracker") as app:
                         outputs=[reset_status],
                         js="() => { if(!confirm('Are you sure you want to completely wipe all application data? This cannot be undone.')) { throw new Error('Reset cancelled by user'); } }"
                     )
+
 
             # ── ACTION ITEMS ──────────────────────────────────────────────────────
             with gr.Tab("Action Items") as tab_action_items:
