@@ -73,16 +73,22 @@ class EmailRepository:
         self, message_id: str, classification: EmailClassification
     ) -> None:
         """Update the classification for an existing email."""
+        status = "PRE-PROCESSED"
+        if classification.category.value in ("IGNORE", "REJECTION"):
+            status = "REJECTED"
+
         self._db.execute_write(
             """UPDATE emails SET
                 category = ?, classification_confidence = ?,
-                classification_reasoning = ?, processed_at = ?
+                classification_reasoning = ?, processed_at = ?,
+                status = ?
             WHERE id = ?""",
             (
                 classification.category.value,
                 classification.confidence,
                 classification.reasoning,
                 datetime.utcnow().isoformat(),
+                status,
                 message_id,
             ),
         )

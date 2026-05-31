@@ -594,7 +594,7 @@ def start_interactive_approval_session(history: list, selected_ids_str: str):
     yield history, str(time.time())
 
 
-def run_workflow_from_inbox(history: list, category_filter: str = "ALL", limit: int = 50):
+def run_workflow_from_inbox(history: list, status_filter: str = "ALL", limit: int = 50):
     """Gradio generator: starts batch worker thread, streams log lines to Chatbot,
     opens the chatbot panel, and automatically refreshes the Inbox tab when complete.
     """
@@ -640,7 +640,7 @@ def run_workflow_from_inbox(history: list, category_filter: str = "ALL", limit: 
                     break
                 
                 if msg is None:   # sentinel — worker finished
-                    # Final update with completed status
+                     # Final update with completed status
                     history[log_msg_index] = {
                         "role": "assistant",
                         "content": "⚙️ **Workflow Execution**\n\n```bash\n" + "\n".join(lines) + "\n```\n\n✅ **Workflow Completed!**"
@@ -648,7 +648,7 @@ def run_workflow_from_inbox(history: list, category_filter: str = "ALL", limit: 
                     
                     # Try to fetch fresh emails automatically
                     try:
-                        html, status = load_emails(category_filter, int(limit))
+                        html, status = load_emails(status_filter, int(limit))
                     except Exception as e:
                         html, status = f"<p style='color:red;'>Error reloading emails: {e}</p>", f"Error: {e}"
                         
@@ -763,20 +763,25 @@ def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[s
 # APPROVALS
 # ════════════════════════════════════════════════════════════════════════════
 
-def load_approvals(status_filter: str = "PENDING_APPROVAL"):
-    """Load approvals by status and return (html_str, status_msg)."""
+def load_approvals(draft_filter: str = "ALL", sent_filter: str = "NOT SENT"):
+    """Load approvals by draft status and sent status, and return (html_str, status_msg)."""
+    print(f"[DEBUG] load_approvals called with: draft_filter={draft_filter!r}, sent_filter={sent_filter!r}")
     try:
         db = _get_db()
-        if status_filter == "ALL":
+        if sent_filter == "SENT":
             rows = db.execute(
                 "SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
-                "ORDER BY created_at DESC"
+                "WHERE status = 'APPROVED' ORDER BY created_at DESC"
+            )
+        elif sent_filter == "NOT SENT":
+            rows = db.execute(
+                "SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
+                "WHERE status != 'APPROVED' ORDER BY created_at DESC"
             )
         else:
             rows = db.execute(
                 "SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
-                "WHERE status=? ORDER BY created_at DESC",
-                (status_filter,)
+                "ORDER BY created_at DESC"
             )
             
         if not rows:
@@ -791,15 +796,31 @@ def load_approvals(status_filter: str = "PENDING_APPROVAL"):
             except Exception:
                 p = {}
 
-            draft = p.get("draft", {}) if isinstance(p, dict) else {}
-            to      = draft.get("to", "—")
-            subject = draft.get("subject", p.get("classification", {}).get("category", "—"))
-            body_preview = draft.get("body", "")[:80] + "..." if draft.get("body") else "—"
+            draft = p.get("draft") if isinstance(p, dict) else {}
+            if not isinstance(draft, dict):
+                draft = {}
+            
+            body_val = draft.get("body")
+            
+            # Dynamic Python filtering based on drafting status
+            if draft_filter == "DRAFTED" and not body_val:
+                continue
+            if draft_filter == "AWAITING_DRAFTING" and body_val:
+                continue
+
+            to = draft.get("to") or p.get("email_sender") or "—"
+            subject = draft.get("subject") or p.get("email_subject") or p.get("classification", {}).get("category", "—")
+            
+            if body_val:
+                body_preview = body_val[:80] + "..."
+            else:
+                body_preview = "*(Pending dynamic AI drafting)*"
 
             short_id = r["id"][:8]
+            sent_str = "Yes" if r["status"] == "APPROVED" else "No"
             table_rows.append([
                 short_id + "...",
-                r["status"],
+                sent_str,
                 r["action_type"],
                 to,
                 subject,
@@ -808,51 +829,315 @@ def load_approvals(status_filter: str = "PENDING_APPROVAL"):
             ])
             row_ids.append(r["id"][:8])
 
-        html = _build_html_table(["ID", "Status", "Type", "To", "Subject", "Preview", "Created"], table_rows, row_ids=row_ids, target_elem_id="approval-hidden-id", checkboxes=True)
+        if not table_rows:
+            return "<p style='color:#94a3b8;padding:12px;'>No approvals found matching the active filters.</p>", "No approvals found matching the active filters."
+
+        html = _build_html_table(["ID", "Email Sent", "Type", "To", "Subject", "Preview", "Created"], table_rows, row_ids=row_ids, target_elem_id="approval-hidden-id", checkboxes=True)
         return html, f"{len(table_rows)} approval(s) found"
     except Exception as e:
-        return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
+        import html
+        return f"<p style='color:#ef4444;'>Error: {html.escape(str(e))}</p>", f"Error: {e}"
 
 
 def load_approval_detail_by_id(selected_val: str):
-    """Show full draft body by short approval ID."""
+    """Show full draft body by short approval ID with a premium, emoji-free HTML dashboard."""
     if not selected_val or not selected_val.strip():
-        return "*Click a row in the table above to preview.*"
+        return "<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row in the table above to preview.</p>"
 
-    short_id = selected_val.strip()
+    short_id = selected_val.split(" - ")[0].strip().rstrip("...")
     
     try:
         db = _get_db()
         rows = db.execute(
-            "SELECT id, payload FROM approval_queue WHERE id LIKE ?",
+            "SELECT id, payload, related_email_id FROM approval_queue WHERE id LIKE ?",
             (f"{short_id}%",)
         )
         if not rows:
-            return f"No approval found with ID starting with '{short_id}'."
+            return f"<p style='color:#ef4444; padding:12px;'>No approval found with ID starting with '{short_id}'.</p>"
         full_id = rows[0]["id"]
+        email_id = rows[0].get("related_email_id")
         payload = rows[0].get("payload", "{}")
         p = json.loads(payload) if isinstance(payload, str) else payload
-        draft = p.get("draft", {}) if isinstance(p, dict) else {}
+        draft = p.get("draft") if isinstance(p, dict) else {}
+        if not isinstance(draft, dict):
+            draft = None
 
-        lines = [f"**Full ID:** `{full_id}`", ""]
-        if draft:
-            lines.append(f"**To:** {draft.get('to','—')}")
-            lines.append(f"**Subject:** {draft.get('subject','—')}")
-            lines.append("")
-            lines.append("**Body:**")
-            lines.append("```")
-            lines.append(draft.get("body", "—"))
-            lines.append("```")
-            if draft.get("suggested_resume"):
-                lines.append(f"**Resume:** {draft['suggested_resume']}")
+        # Fetch / Fallback for job_info
+        job_info = p.get("job_info")
+        if not job_info and email_id:
+            app_rows = db.execute(
+                "SELECT company, role, location, salary_range, job_description "
+                "FROM applications WHERE source_email_id = ?",
+                (email_id,)
+            )
+            if app_rows:
+                job_info = dict(app_rows[0])
+
+        # Fetch / Fallback for recruiter_info
+        recruiter_info = p.get("recruiter_info")
+        if not recruiter_info and email_id:
+            rec_rows = db.execute(
+                "SELECT name, company, title, email, phone FROM recruiters "
+                "WHERE id = (SELECT recruiter_id FROM emails WHERE id = ?)",
+                (email_id,)
+            )
+            if rec_rows:
+                recruiter_info = dict(rec_rows[0])
+
+        html_out = []
+        # Inject standard style definitions
+        html_out.append("""
+        <style>
+        .approval-details-container { font-family: inherit; color: #f8fafc; line-height: 1.5; padding: 4px; }
+        .preview-header-meta { font-size: 12px; color: #64748b; margin-bottom: 16px; font-family: monospace; }
+        .preview-card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+        .preview-card-title { font-size: 14px; font-weight: 700; color: #f1f5f9; text-transform: uppercase; letter-spacing: 0.05em; border-bottom: 1px solid #334155; padding-bottom: 8px; margin-bottom: 16px; margin-top: 0; }
+        .insight-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
+        .insight-item { display: flex; flex-direction: column; }
+        .insight-key { color: #94a3b8; font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 4px; }
+        .insight-val { color: #f8fafc; font-size: 14px; font-weight: 600; }
+        .alert-pending { background: #172554; border-left: 4px solid #3b82f6; padding: 12px 16px; border-radius: 4px; margin-bottom: 16px; color: #93c5fd; font-size: 13px; }
+        .badge-indigo { background: #1e1b4b; color: #818cf8; border: 1px solid #3730a3; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; display: inline-block; }
+        .badge-green { background: #064e3b; color: #34d399; border: 1px solid #047857; padding: 4px 10px; border-radius: 4px; font-size: 12px; font-weight: 600; display: inline-block; }
+        .badge-gray { background: #0f172a; color: #94a3b8; border: 1px solid #334155; padding: 4px 8px; border-radius: 4px; font-size: 12px; font-family: monospace; display: inline-block; }
+        .email-pre { background: #0f172a; border: 1px solid #334155; border-radius: 6px; padding: 16px; font-family: monospace; font-size: 13px; color: #e2e8f0; white-space: pre-wrap; word-break: break-word; max-height: 280px; overflow-y: auto; line-height: 1.6; }
+        .reasoning-box { background: #0f172a; border-left: 3px solid #818cf8; padding: 12px 16px; border-radius: 4px; font-style: italic; color: #cbd5e1; font-size: 13px; margin-top: 8px; }
+        </style>
+        """)
+
+        html_out.append("<div class='approval-details-container'>")
+        html_out.append(f"<div class='preview-header-meta'>Full ID: {full_id}</div>")
+        
+        if draft and draft.get("body"):
+            # Case 2: Drafted layout
+            to_val = _html.escape(str(draft.get("to") or "—"))
+            subject_val = _html.escape(str(draft.get("subject") or "—"))
+            body_val = _html.escape(str(draft.get("body") or "—"))
+
+            html_out.append(f"""
+            <div class='preview-card'>
+                <div class='preview-card-title'>Draft Professional Reply</div>
+                <div class='insight-grid' style='margin-bottom:16px;'>
+                    <div class='insight-item'>
+                        <span class='insight-key'>To</span>
+                        <strong class='insight-val'>{to_val}</strong>
+                    </div>
+                    <div class='insight-item'>
+                        <span class='insight-key'>Subject</span>
+                        <strong class='insight-val'>{subject_val}</strong>
+                    </div>
+                </div>
+                <div class='insight-key' style='margin-bottom:8px;'>Email Body</div>
+                <div class='email-pre'>{body_val}</div>
+            </div>
+            """)
+
+            # Attachments
+            resume = draft.get("suggested_resume") or p.get("suggested_resume") or "None"
+            cover_letter = draft.get("suggested_cover_letter") or p.get("suggested_cover_letter") or "None"
+            resume_val = _html.escape(str(resume))
+            cl_val = _html.escape(str(cover_letter))
+
+            html_out.append(f"""
+            <div class='preview-card'>
+                <div class='preview-card-title'>Suggested Attachments</div>
+                <div class='insight-grid'>
+                    <div class='insight-item'>
+                        <span class='insight-key'>Resume</span>
+                        <div><span class='badge-gray'>{resume_val}</span></div>
+                    </div>
+                    <div class='insight-item'>
+                        <span class='insight-key'>Cover Letter</span>
+                        <div><span class='badge-gray'>{cl_val}</span></div>
+                    </div>
+                </div>
+            </div>
+            """)
+
+            # Generation Reasoning
+            gen_reason = draft.get("generation_reasoning") or p.get("generation_reasoning")
+            if gen_reason:
+                gen_val = _html.escape(str(gen_reason))
+                html_out.append(f"""
+                <div class='preview-card'>
+                    <div class='preview-card-title'>Generation Insights</div>
+                    <div class='insight-key'>How this Draft was Generated</div>
+                    <div class='reasoning-box'>{gen_val}</div>
+                </div>
+                """)
+
+            # Job context summary
+            if job_info:
+                role_val = _html.escape(str(job_info.get("role") or "—"))
+                comp_val = _html.escape(str(job_info.get("company") or "—"))
+                loc_val = _html.escape(str(job_info.get("location") or "—"))
+                sal_val = _html.escape(str(job_info.get("salary_range") or "—"))
+
+                html_out.append(f"""
+                <div class='preview-card'>
+                    <div class='preview-card-title'>Target Job Context</div>
+                    <div class='insight-grid'>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Role</span>
+                            <strong class='insight-val'>{role_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Company</span>
+                            <strong class='insight-val'>{comp_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Location</span>
+                            <strong class='insight-val'>{loc_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Salary</span>
+                            <strong class='insight-val'>{sal_val}</strong>
+                        </div>
+                    </div>
+                </div>
+                """)
         else:
-            lines.append("```json")
-            lines.append(json.dumps(p, indent=2, default=str)[:2000])
-            lines.append("```")
+            # Case 1: Undrafted dashboard layout
+            html_out.append("""
+            <div class='alert-pending'>
+                <strong>Draft Pending:</strong> This email has been pre-processed. Click the button above to generate a custom reply in the chatbot.
+            </div>
+            """)
 
-        return "\n".join(lines)
+            # AI Classification
+            classif = p.get("classification") or {}
+            category = classif.get("category") or p.get("category") or "—"
+            conf = classif.get("confidence") or p.get("classification_confidence")
+            reason = classif.get("reasoning") or p.get("classification_reasoning") or "—"
+            conf_str = f"{(conf * 100):.0f}%" if isinstance(conf, (int, float)) else "—"
+
+            cat_val = _html.escape(str(category))
+            conf_val = _html.escape(str(conf_str))
+            reason_val = _html.escape(str(reason))
+
+            html_out.append(f"""
+            <div class='preview-card'>
+                <div class='preview-card-title'>AI Classification</div>
+                <div class='insight-grid' style='margin-bottom:16px;'>
+                    <div class='insight-item'>
+                        <span class='insight-key'>Category</span>
+                        <div><span class='badge-indigo'>{cat_val}</span></div>
+                    </div>
+                    <div class='insight-item'>
+                        <span class='insight-key'>Confidence</span>
+                        <div><span class='badge-green'>{conf_val}</span></div>
+                    </div>
+                </div>
+                <div class='insight-key' style='margin-bottom:4px;'>Reasoning</div>
+                <div style='color: #cbd5e1; font-size:13px; font-style:italic; line-height: 1.5;'>{reason_val}</div>
+            </div>
+            """)
+
+            # Job Insights
+            if job_info:
+                role_val = _html.escape(str(job_info.get("role") or "—"))
+                comp_val = _html.escape(str(job_info.get("company") or "—"))
+                loc_val = _html.escape(str(job_info.get("location") or "—"))
+                sal_val = _html.escape(str(job_info.get("salary_range") or "—"))
+
+                desc_block = ""
+                if job_info.get('job_description'):
+                    desc_val = _html.escape(str(job_info.get('job_description')))
+                    desc_block = f"""
+                    <div style='margin-top:12px; border-top: 1px solid #334155; padding-top:12px;'>
+                        <span class='insight-key' style='margin-bottom:4px;'>Description</span>
+                        <div style='color:#cbd5e1; font-size:13px; line-height:1.5;'>{desc_val}</div>
+                    </div>
+                    """
+                html_out.append(f"""
+                <div class='preview-card'>
+                    <div class='preview-card-title'>Extracted Job Insights</div>
+                    <div class='insight-grid'>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Role</span>
+                            <strong class='insight-val'>{role_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Company</span>
+                            <strong class='insight-val'>{comp_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Location</span>
+                            <strong class='insight-val'>{loc_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Salary Range</span>
+                            <strong class='insight-val'>{sal_val}</strong>
+                        </div>
+                    </div>
+                    {desc_block}
+                </div>
+                """)
+
+            # Recruiter Info
+            if recruiter_info:
+                name_val = _html.escape(str(recruiter_info.get("name") or "—"))
+                email_val = _html.escape(str(recruiter_info.get("email") or "—"))
+                phone_val = _html.escape(str(recruiter_info.get("phone") or "—"))
+
+                title_comp = []
+                if recruiter_info.get("title"):
+                    title_comp.append(recruiter_info["title"])
+                if recruiter_info.get("company"):
+                    title_comp.append(recruiter_info["company"])
+                title_val = _html.escape(", ".join(title_comp) if title_comp else "—")
+
+                html_out.append(f"""
+                <div class='preview-card'>
+                    <div class='preview-card-title'>Recruiter Contacts</div>
+                    <div class='insight-grid'>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Name</span>
+                            <strong class='insight-val'>{name_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Title</span>
+                            <strong class='insight-val'>{title_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Email</span>
+                            <strong class='insight-val'>{email_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Phone</span>
+                            <strong class='insight-val'>{phone_val}</strong>
+                        </div>
+                    </div>
+                </div>
+                """)
+
+            # Basic Email details fallback
+            if not job_info:
+                from_val = _html.escape(str(p.get('email_sender') or '—'))
+                subj_val = _html.escape(str(p.get('email_subject') or '—'))
+                html_out.append(f"""
+                <div class='preview-card'>
+                    <div class='preview-card-title'>Original Email Details</div>
+                    <div class='insight-grid'>
+                        <div class='insight-item'>
+                            <span class='insight-key'>From</span>
+                            <strong class='insight-val'>{from_val}</strong>
+                        </div>
+                        <div class='insight-item'>
+                            <span class='insight-key'>Subject</span>
+                            <strong class='insight-val'>{subj_val}</strong>
+                        </div>
+                    </div>
+                </div>
+                """)
+
+        html_out.append("</div>")
+        return "".join(html_out)
     except Exception as e:
-        return f"Error: {e}"
+        import traceback
+        err_val = _html.escape(str(e))
+        trace_val = _html.escape(str(traceback.format_exc()))
+        return f"<div style='color:#ef4444; padding:12px; font-family:monospace;'>Error loading preview: {err_val}<br>{trace_val}</div>"
 
 
 def approve_action(approval_id_short: str, notes: str):
@@ -1005,20 +1290,25 @@ def load_app_detail_by_id(selected_val: str):
 # EMAILS
 # ════════════════════════════════════════════════════════════════════════════
 
-def load_emails(category_filter: str = "ALL", limit: int = 50):
+def load_emails(status_filter: str = "ALL", limit: int = 50):
     """Load processed emails and return (html_str, status_msg)."""
     try:
         db = _get_db()
 
-        if category_filter == "VALID (Picked)":
+        if status_filter == "APPROVED":
             rows = db.execute(
-                "SELECT * FROM emails WHERE category != 'IGNORE' AND category IS NOT NULL ORDER BY date DESC LIMIT ?",
+                "SELECT * FROM emails WHERE status = 'APPROVED' ORDER BY date DESC LIMIT ?",
                 (limit,)
             )
-        elif category_filter and category_filter != "ALL":
+        elif status_filter == "REJECTED":
             rows = db.execute(
-                "SELECT * FROM emails WHERE category=? ORDER BY date DESC LIMIT ?",
-                (category_filter, limit)
+                "SELECT * FROM emails WHERE status = 'REJECTED' ORDER BY date DESC LIMIT ?",
+                (limit,)
+            )
+        elif status_filter == "PRE-PROCESSED":
+            rows = db.execute(
+                "SELECT * FROM emails WHERE (status = 'PRE-PROCESSED' OR status IS NULL) ORDER BY date DESC LIMIT ?",
+                (limit,)
             )
         else:
             rows = db.execute(
@@ -1109,7 +1399,7 @@ def load_email_detail_by_id(selected_val: str):
     except Exception as e:
         return f"<p style='color:red;'>Error loading email: {e}</p>", gr.skip()
 
-def sync_and_load_emails(category_filter: str = "ALL", limit: int = 50, lookback_hours: int = None):
+def sync_and_load_emails(status_filter: str = "ALL", limit: int = 50, lookback_hours: int = None):
     """Sync emails from Gmail to local DB, then load them."""
     try:
         from career_tracker.mcp_servers.gmail_server import fetch_recent_emails
@@ -1153,11 +1443,11 @@ def sync_and_load_emails(category_filter: str = "ALL", limit: int = 50, lookback
                 new_count += 1
                 
         # Load table
-        html, msg = load_emails(category_filter, limit)
+        html, msg = load_emails(status_filter, limit)
         return html, f"Synced {new_count} new emails. " + msg
         
     except Exception as e:
-        html, msg = load_emails(category_filter, limit)
+        html, msg = load_emails(status_filter, limit)
         return html, f"Sync Error: {e}. " + msg
 
 
@@ -1659,7 +1949,7 @@ def chat_handler(message: str, history: list):
                 _active_approval_session["current_index"] += 1
                 new_index = _active_approval_session["current_index"]
                 
-                status_msg = f"🚀 **Sent immediately (CV attached: {'Yes' if attach else 'No'})!** {send_result}"
+                status_msg = f"🚀 **Sent immediately (CV attached: {'Yes' if attach else 'No'})!** {send_result} *(Please click **Refresh** on the left to reload the table.)*"
                 
                 if new_index < len(ids):
                     next_id = ids[new_index]
@@ -1679,13 +1969,16 @@ def chat_handler(message: str, history: list):
             if msg_lower in ("skip", "next", "skip this"):
                 _active_approval_session["current_index"] += 1
                 new_index = _active_approval_session["current_index"]
+                
+                status_msg = f"⏭️ Skipped draft `{current_id[:8]}`. *(Draft remains pending. Please click **Refresh** on the left to reload the table.)*"
+                
                 if new_index < len(ids):
                     next_id = ids[new_index]
                     next_details = _generate_draft_on_demand(next_id)
-                    reply = f"⏭️ Skipped draft `{current_id[:8]}`.\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
+                    reply = f"{status_msg}\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
                 else:
                     _active_approval_session["active"] = False
-                    reply = f"⏭️ Skipped draft `{current_id[:8]}`.\n\n🎉 **Interactive Review Completed!** All selected drafts have been processed."
+                    reply = f"{status_msg}\n\n🎉 **Interactive Review Completed!** All selected drafts have been processed."
                 
                 new_history = list(history or []) + [
                     {"role": "user", "content": msg},
@@ -1693,7 +1986,31 @@ def chat_handler(message: str, history: list):
                 ]
                 return new_history, ""
                 
-            # 2. Approve & Send immediately
+            # 2. Reject current draft
+            elif any(word in msg_lower for word in ("reject", "no", "don't send", "dont send", "delete", "cancel", "disapprove")):
+                # Reject the draft!
+                _, reject_msg = reject_action(current_id, "Rejected via interactive chatbot")
+                
+                _active_approval_session["current_index"] += 1
+                new_index = _active_approval_session["current_index"]
+                
+                status_msg = f"❌ **Rejected draft `{current_id[:8]}`!** {reject_msg} *(Please click **Refresh** on the left to reload the table.)*"
+                
+                if new_index < len(ids):
+                    next_id = ids[new_index]
+                    next_details = _generate_draft_on_demand(next_id)
+                    reply = f"{status_msg}\n\nLet's move to the next one ({new_index + 1}/{len(ids)}):\n\n---\n{next_details}\n---\n\n*Would you like to **approve** this, **edit** it (type feedback), or **skip** it?*"
+                else:
+                    _active_approval_session["active"] = False
+                    reply = f"{status_msg}\n\n🎉 **Interactive Review Completed!** All selected drafts have been processed."
+                
+                new_history = list(history or []) + [
+                    {"role": "user", "content": msg},
+                    {"role": "assistant", "content": reply}
+                ]
+                return new_history, ""
+                
+            # 3. Approve & Send immediately
             elif any(word in msg_lower for word in ("yes", "approve", "looks good", "send", "ok", "send it", "looks great")):
                 # Check if CV exists
                 settings = _get_settings()
@@ -1714,7 +2031,7 @@ def chat_handler(message: str, history: list):
                     _active_approval_session["current_index"] += 1
                     new_index = _active_approval_session["current_index"]
                     
-                    status_msg = f"🚀 **Sent immediately!** {send_result}"
+                    status_msg = f"🚀 **Sent immediately!** {send_result} *(Please click **Refresh** on the left to reload the table.)*"
                     
                     if new_index < len(ids):
                         next_id = ids[new_index]
@@ -1970,7 +2287,8 @@ with gr.Blocks(title="Career Tracker") as app:
                 gr.Markdown("### Review AI-Generated Drafts\nPaste an Approval ID below to preview the full draft. No email is sent until you approve it.")
 
                 with gr.Row():
-                    approval_status_filter = gr.Dropdown(["PENDING_APPROVAL", "APPROVED", "REJECTED", "ALL"], value="PENDING_APPROVAL", label="Filter by Status")
+                    approval_draft_filter = gr.Dropdown(["ALL", "DRAFTED", "AWAITING_DRAFTING"], value="ALL", label="Drafting Status")
+                    approval_sent_filter = gr.Dropdown(["NOT SENT", "SENT", "ALL"], value="NOT SENT", label="Email Sent")
                     refresh_approvals_btn = gr.Button("Refresh", variant="secondary")
 
                 approvals_status = gr.Markdown("Loading...")
@@ -1980,19 +2298,27 @@ with gr.Blocks(title="Career Tracker") as app:
                 approval_id_input = gr.Textbox(value="", elem_id="approval-hidden-id", elem_classes="hidden-textbox")
                 approval_selected_ids = gr.Textbox(value="", elem_id="approval-selected-ids", elem_classes="hidden-textbox")
                 approval_hidden_btn = gr.Button("Hidden", elem_id="approval-hidden-btn", elem_classes="hidden-textbox")
-                approval_detail = gr.Markdown("*Click a row in the table above to preview.*")
+                approval_detail = gr.HTML("<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row in the table above to preview.</p>")
 
                 with gr.Row():
                     interactive_send_btn = gr.Button("🚀 Interactive Send Selected", variant="primary", elem_id="run-btn")
                     reject_btn  = gr.Button("Reject", variant="stop", elem_id="reject-btn")
 
-                def refresh_approvals_fn(status):
-                    html, msg = load_approvals(status)
+                def refresh_approvals_fn(draft_f, sent_f):
+                    print(f"[DEBUG] refresh_approvals_fn: draft_f={draft_f!r}, sent_f={sent_f!r}")
+                    html, msg = load_approvals(draft_f, sent_f)
                     return html, msg
 
-                refresh_approvals_btn.click(refresh_approvals_fn, inputs=[approval_status_filter], outputs=[approvals_table, approvals_status])
-                approval_status_filter.change(refresh_approvals_fn, inputs=[approval_status_filter], outputs=[approvals_table, approvals_status])
-                tab_approvals.select(lambda: load_approvals("PENDING_APPROVAL"), outputs=[approvals_table, approvals_status])
+                refresh_approvals_btn.click(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
+                approval_draft_filter.change(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
+                approval_sent_filter.change(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
+
+                def on_tab_select():
+                    print("[DEBUG] on_tab_select: resetting filters to ALL, NOT SENT")
+                    html, msg = load_approvals("ALL", "NOT SENT")
+                    return html, msg, "ALL", "NOT SENT"
+
+                tab_approvals.select(on_tab_select, outputs=[approvals_table, approvals_status, approval_draft_filter, approval_sent_filter])
 
                 approval_hidden_btn.click(
                     load_approval_detail_by_id,
@@ -2001,14 +2327,14 @@ with gr.Blocks(title="Career Tracker") as app:
                 )
 
                 # Wrap action so table reloads with current filter
-                def reject_wrapper(short_id, status):
+                def reject_wrapper(short_id, draft_f, sent_f):
                     _, msg = reject_action(short_id, "")
-                    html, tmsg = load_approvals(status)
+                    html, tmsg = load_approvals(draft_f, sent_f)
                     return html, f"{msg} | {tmsg}"
 
                 reject_btn.click(
                     reject_wrapper,
-                    inputs=[approval_id_input, approval_status_filter],
+                    inputs=[approval_id_input, approval_draft_filter, approval_sent_filter],
                     outputs=[approvals_table, approvals_status]
                 )
 
@@ -2048,8 +2374,7 @@ with gr.Blocks(title="Career Tracker") as app:
                 gr.Markdown("### Inbox (Processed Emails)")
 
                 with gr.Row():
-                    filter_choices = ["ALL", "VALID (Picked)"] + [c for c in EMAIL_CATEGORIES if c not in ("ALL",)]
-                    cat_filter  = gr.Dropdown(choices=filter_choices, value="ALL", label="Filter / Category", scale=1)
+                    inbox_status_filter = gr.Dropdown(choices=["ALL", "REJECTED", "PRE-PROCESSED", "APPROVED"], value="ALL", label="Filter by Status", scale=1)
                     email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=1)
                     lookback_slider = gr.Slider(minimum=1, maximum=720, value=24, step=1, label="Lookback Hours", scale=1)
                     refresh_email_btn = gr.Button("Sync & Refresh", scale=1)
@@ -2068,35 +2393,40 @@ with gr.Blocks(title="Career Tracker") as app:
 
                 email_detail = gr.HTML("<p style='color:#94a3b8; font-style:italic;'>Click a row in the table above to see full details.</p>")
 
-                def refresh_emails(cat, lim):
-                    html, msg = load_emails(cat, int(lim))
+                def refresh_emails(status, lim):
+                    html, msg = load_emails(status, int(lim))
                     return html, msg
                     
-                def sync_emails(cat, lim, lookback):
-                    html, msg = sync_and_load_emails(cat, int(lim), lookback_hours=int(lookback))
+                def sync_emails(status, lim, lookback):
+                    html, msg = sync_and_load_emails(status, int(lim), lookback_hours=int(lookback))
                     return html, msg
 
-                refresh_email_btn.click(sync_emails, inputs=[cat_filter, email_limit, lookback_slider], outputs=[emails_table, emails_status])
-                cat_filter.change(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
-                email_limit.change(refresh_emails, inputs=[cat_filter, email_limit], outputs=[emails_table, emails_status])
-                tab_emails.select(lambda: load_emails(), outputs=[emails_table, emails_status])
+                refresh_email_btn.click(sync_emails, inputs=[inbox_status_filter, email_limit, lookback_slider], outputs=[emails_table, emails_status])
+                inbox_status_filter.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_status])
+                email_limit.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_status])
 
-                def manually_update_email_status(email_id, new_status, cat, lim):
+                def on_emails_tab_select():
+                    html, msg = load_emails("ALL")
+                    return html, msg, "ALL"
+
+                tab_emails.select(on_emails_tab_select, outputs=[emails_table, emails_status, inbox_status_filter])
+
+                def manually_update_email_status(email_id, new_status, status_f, lim):
                     if not email_id or not email_id.strip():
-                        html, msg = load_emails(cat, int(lim))
+                        html, msg = load_emails(status_f, int(lim))
                         return html, "Please select an email row first."
                     try:
                         db = _get_db()
                         db.execute_write("UPDATE emails SET status = ? WHERE id = ?", (new_status, email_id.strip()))
-                        html, msg = load_emails(cat, int(lim))
+                        html, msg = load_emails(status_f, int(lim))
                         return html, f"Status manually updated to '{new_status}'! " + msg
                     except Exception as e:
-                        html, msg = load_emails(cat, int(lim))
+                        html, msg = load_emails(status_f, int(lim))
                         return html, f"Error updating status: {e}. " + msg
 
                 update_status_btn.click(
                     manually_update_email_status,
-                    inputs=[email_id_input, manual_status_dropdown, cat_filter, email_limit],
+                    inputs=[email_id_input, manual_status_dropdown, inbox_status_filter, email_limit],
                     outputs=[emails_table, emails_status]
                 )
 
@@ -2323,7 +2653,7 @@ with gr.Blocks(title="Career Tracker") as app:
         # Wire Run Workflow button in Inbox to our generator
         run_workflow_btn.click(
             run_workflow_from_inbox,
-            inputs=[chatbot, cat_filter, email_limit],
+            inputs=[chatbot, inbox_status_filter, email_limit],
             outputs=[chatbot, open_chat_trigger, emails_table, emails_status]
         )
 
