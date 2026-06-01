@@ -89,9 +89,10 @@ def route_approval_decision(
     status = latest.get("status", "PENDING_APPROVAL")
 
     if status == "APPROVED":
-        # Check if this is a send_email action
+        # Route to send_reply for both new "sent_mail" and legacy "send_email" types.
+        # "agent_apply" approvals are portal applications — no email to send.
         action_type = latest.get("action_type", "")
-        if action_type == "send_email":
+        if action_type in ("sent_mail", "send_email"):
             logger.info("edges.route_approval.approved_send")
             return "send_reply"
 

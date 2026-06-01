@@ -1346,9 +1346,278 @@ def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[s
 # APPROVALS
 # ════════════════════════════════════════════════════════════════════════════
 
+def load_sent_mail_approvals(draft_filter: str = "ALL", sent_filter: str = "NOT SENT"):
+    """Load sent_mail (and legacy send_email) approval entries.
+
+    These are emails that were AI-drafted and need to be sent (or have been sent).
+    Returns (html_str, status_msg).
+    """
+    try:
+        db = _get_db()
+        # sent_mail = new type; send_email = legacy type (backward compat)
+        base_where = "action_type IN ('sent_mail', 'send_email')"
+
+        if sent_filter == "SENT":
+            where = f"{base_where} AND status = 'APPROVED'"
+        elif sent_filter == "NOT SENT":
+            where = f"{base_where} AND status != 'APPROVED'"
+        else:
+            where = base_where
+
+        rows = db.execute(
+            f"SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
+            f"WHERE {where} ORDER BY created_at DESC"
+        )
+
+        if not rows:
+            return (
+                "<p style='color:#94a3b8;padding:12px;'>No send-mail drafts found.</p>",
+                "No send-mail drafts found.",
+            )
+
+        table_rows = []
+        row_ids = []
+        for r in rows:
+            payload = r.get("payload", "{}")
+            try:
+                p = json.loads(payload) if isinstance(payload, str) else payload
+            except Exception:
+                p = {}
+
+            draft = p.get("draft") if isinstance(p, dict) else {}
+            if not isinstance(draft, dict):
+                draft = {}
+
+            body_val = draft.get("body")
+
+            # Dynamic Python filtering based on drafting status
+            if draft_filter == "DRAFTED" and not body_val:
+                continue
+            if draft_filter == "AWAITING_DRAFTING" and body_val:
+                continue
+
+            to = draft.get("to") or p.get("email_sender") or "—"
+            subject = (
+                draft.get("subject")
+                or p.get("email_subject")
+                or p.get("classification", {}).get("category", "—")
+            )
+
+            if body_val:
+                body_preview = body_val[:80] + "..."
+            else:
+                body_preview = "*(Awaiting AI draft)*"
+
+            short_id = r["id"][:8]
+            sent_str = "✅ Sent" if r["status"] == "APPROVED" else "⏳ Pending"
+            table_rows.append([
+                short_id + "...",
+                sent_str,
+                to,
+                subject,
+                body_preview,
+                _format_ist(r["created_at"]),
+            ])
+            row_ids.append(r["id"][:8])
+
+        if not table_rows:
+            return (
+                "<p style='color:#94a3b8;padding:12px;'>No send-mail drafts matching current filters.</p>",
+                "No send-mail drafts matching current filters.",
+            )
+
+        html = _build_html_table(
+            ["ID", "Status", "To", "Subject", "Preview", "Created"],
+            table_rows,
+            row_ids=row_ids,
+            target_elem_id="approval-hidden-id",
+            checkboxes=True,
+        )
+        return html, f"{len(table_rows)} send-mail draft(s) found"
+    except Exception as e:
+        import html as _h
+        return f"<p style='color:#ef4444;'>Error: {_h.escape(str(e))}</p>", f"Error: {e}"
+
+
+def load_agent_apply_approvals(sent_filter: str = "NOT SENT"):
+    """Load agent_apply approval entries — portal / manual-link job applications.
+
+    These require the user to click a link and apply on the job portal.
+    The apply_url is rendered as a clickable anchor in the table.
+    Returns (html_str, status_msg).
+    """
+    try:
+        db = _get_db()
+        base_where = "action_type = 'agent_apply'"
+
+        if sent_filter == "APPLIED":
+            where = f"{base_where} AND status = 'APPROVED'"
+        elif sent_filter == "NOT APPLIED":
+            where = f"{base_where} AND status != 'APPROVED'"
+        else:
+            where = base_where
+
+        rows = db.execute(
+            f"SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
+            f"WHERE {where} ORDER BY created_at DESC"
+        )
+
+        if not rows:
+            return (
+                "<p style='color:#94a3b8;padding:12px;'>No portal applications found.</p>",
+                "No portal applications found.",
+            )
+
+        table_rows = []
+        row_ids = []
+        apply_urls = []  # parallel list to inject clickable links later
+
+        for r in rows:
+            payload = r.get("payload", "{}")
+            try:
+                p = json.loads(payload) if isinstance(payload, str) else payload
+            except Exception:
+                p = {}
+
+            short_id = r["id"][:8]
+            status_str = "✅ Applied" if r["status"] == "APPROVED" else "⏳ Pending"
+            sender = p.get("email_sender") or "—"
+            subject = p.get("email_subject") or p.get("classification", {}).get("category", "—")
+            apply_url = p.get("apply_url") or ""
+            body_preview = (p.get("email_body") or "")[:80] + ("..." if len(p.get("email_body") or "") > 80 else "")
+
+            table_rows.append([
+                short_id + "...",
+                status_str,
+                sender,
+                subject,
+                apply_url,        # will be rendered as link below
+                body_preview,
+                _format_ist(r["created_at"]),
+            ])
+            row_ids.append(r["id"][:8])
+            apply_urls.append(apply_url)
+
+        if not table_rows:
+            return (
+                "<p style='color:#94a3b8;padding:12px;'>No portal applications matching current filters.</p>",
+                "No portal applications matching current filters.",
+            )
+
+        # Build custom table with clickable Apply URL column (column index 4)
+        html_str = _build_agent_apply_table(
+            ["ID", "Status", "From", "Subject", "Apply Link", "Body Preview", "Created"],
+            table_rows,
+            row_ids=row_ids,
+            apply_urls=apply_urls,
+        )
+        return html_str, f"{len(table_rows)} portal application(s) found"
+    except Exception as e:
+        import html as _h
+        return f"<p style='color:#ef4444;'>Error: {_h.escape(str(e))}</p>", f"Error: {e}"
+
+
+def _build_agent_apply_table(
+    headers: list,
+    rows: list,
+    row_ids: list,
+    apply_urls: list,
+) -> str:
+    """Like _build_html_table but renders the Apply Link column as a real <a href>."""
+    if not rows:
+        return "<p style='color:#94a3b8; padding:12px;'>No data to display.</p>"
+
+    APPLY_COL = 4  # zero-indexed column that holds the URL
+
+    lines = [
+        '<div style="max-height:420px; overflow:auto; border:1px solid #334155; border-radius:8px;">',
+        '<table style="width:100%; border-collapse:collapse; font-size:13px;">',
+        '<thead><tr>',
+        '<th style="position:sticky;top:0;background:#1e293b;color:#e2e8f0;padding:8px 10px;text-align:center;border-bottom:2px solid #475569;width:30px;">'
+        '<input type="checkbox" onclick="event.stopPropagation();'
+        '(function(m){var cbs=document.querySelectorAll(\'.agent-apply-row-checkbox\');'
+        'cbs.forEach(function(cb){cb.checked=m.checked;});'
+        '(function(){var checked=Array.from(document.querySelectorAll(\'.agent-apply-row-checkbox:checked\')).map(cb=>cb.value);'
+        'var el=document.querySelector(\'#agent-apply-hidden-id textarea,#agent-apply-hidden-id input\');'
+        'if(el){el.value=checked.join(\',\');el.dispatchEvent(new Event(\'input\',{bubbles:true}));}})();'
+        '})(this)" style="cursor:pointer;"/></th>',
+    ]
+
+    for h in headers:
+        lines.append(
+            f'<th style="position:sticky;top:0;background:#1e293b;color:#e2e8f0;'
+            f'padding:8px 10px;text-align:left;border-bottom:2px solid #475569;white-space:nowrap;">'
+            f'{_html.escape(str(h))}</th>'
+        )
+    lines.append('</tr></thead><tbody>')
+
+    for i, row in enumerate(rows):
+        bg = "#0f172a" if i % 2 == 0 else "#1e293b"
+        rid = _html.escape(str(row_ids[i])) if i < len(row_ids) else ""
+        onclick = (
+            f'onclick="(function(row){{'
+            f'try{{'
+            f'var el=document.querySelector(\'#agent-apply-hidden-id textarea,#agent-apply-hidden-id input\');'
+            f'if(el){{el.value=\'{rid}\';el.dispatchEvent(new Event(\'input\',{{bubbles:true}}));'
+            f'el.dispatchEvent(new Event(\'change\',{{bubbles:true}}))}}'
+            f'var btn=document.querySelector(\'#agent-apply-hidden-btn\');'
+            f'if(btn)btn.click();'
+            f'document.querySelectorAll(\'[data-aatable]\').forEach(function(r){{r.classList.remove(\'row-selected\');}});'
+            f'row.classList.add(\'row-selected\');'
+            f'}}catch(e){{console.error(e);}}'
+            f'}})(this)"'
+        )
+        lines.append(f'<tr data-aatable style="background:{bg};cursor:pointer;" '
+                     f'onmouseover="this.style.background=\'#334155\'" '
+                     f'onmouseout="this.style.background=\'{bg}\'" {onclick}>')
+
+        # Checkbox cell
+        lines.append(
+            f'<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;width:30px;text-align:center;">'
+            f'<input type="checkbox" class="agent-apply-row-checkbox" value="{rid}" '
+            f'onclick="event.stopPropagation();'
+            f'(function(){{var checked=Array.from(document.querySelectorAll(\'.agent-apply-row-checkbox:checked\')).map(cb=>cb.value);'
+            f'var el=document.querySelector(\'#agent-apply-hidden-id textarea,#agent-apply-hidden-id input\');'
+            f'if(el){{el.value=checked.join(\',\');el.dispatchEvent(new Event(\'input\',{{bubbles:true}}))}}}})();" '
+            f'style="cursor:pointer;"/></td>'
+        )
+
+        for col_idx, cell in enumerate(row):
+            if col_idx == APPLY_COL:
+                # Render Apply Link column as a clickable button-link
+                url = apply_urls[i] if i < len(apply_urls) else ""
+                if url:
+                    cell_html = (
+                        f'<a href="{_html.escape(url)}" target="_blank" '
+                        f'onclick="event.stopPropagation();" '
+                        f'style="color:#38bdf8;text-decoration:underline;font-size:12px;white-space:nowrap;" '
+                        f'title="{_html.escape(url)}">🔗 Open Apply Link</a>'
+                    )
+                else:
+                    cell_html = '<span style="color:#64748b;font-size:12px;">No URL found</span>'
+                lines.append(
+                    f'<td style="padding:6px 10px;border-bottom:1px solid #334155;">{cell_html}</td>'
+                )
+            else:
+                lines.append(
+                    f'<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;'
+                    f'max-width:250px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'
+                    f'{_html.escape(str(cell))}</td>'
+                )
+
+        lines.append('</tr>')
+
+    lines.append('</tbody></table></div>')
+    lines.append("""<style>
+    tr.row-selected { background: #1d4ed8 !important; }
+    tr.row-selected td { color: #ffffff !important; }
+    </style>""")
+
+    return "\n".join(lines)
+
+
 def load_approvals(draft_filter: str = "ALL", sent_filter: str = "NOT SENT"):
-    """Load approvals by draft status and sent status, and return (html_str, status_msg)."""
-    print(f"[DEBUG] load_approvals called with: draft_filter={draft_filter!r}, sent_filter={sent_filter!r}")
+    """Generic fallback: load ALL approval types combined. Used by the chat bot summary."""
     try:
         db = _get_db()
         if sent_filter == "SENT":
@@ -1366,7 +1635,7 @@ def load_approvals(draft_filter: str = "ALL", sent_filter: str = "NOT SENT"):
                 "SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
                 "ORDER BY created_at DESC"
             )
-            
+
         if not rows:
             return "<p style='color:#94a3b8;padding:12px;'>No approvals found.</p>", "No approvals found."
 
@@ -1382,22 +1651,25 @@ def load_approvals(draft_filter: str = "ALL", sent_filter: str = "NOT SENT"):
             draft = p.get("draft") if isinstance(p, dict) else {}
             if not isinstance(draft, dict):
                 draft = {}
-            
+
             body_val = draft.get("body")
-            
-            # Dynamic Python filtering based on drafting status
+
             if draft_filter == "DRAFTED" and not body_val:
                 continue
             if draft_filter == "AWAITING_DRAFTING" and body_val:
                 continue
 
             to = draft.get("to") or p.get("email_sender") or "—"
-            subject = draft.get("subject") or p.get("email_subject") or p.get("classification", {}).get("category", "—")
-            
+            subject = (
+                draft.get("subject")
+                or p.get("email_subject")
+                or p.get("classification", {}).get("category", "—")
+            )
+
             if body_val:
                 body_preview = body_val[:80] + "..."
             else:
-                body_preview = "*(Pending dynamic AI drafting)*"
+                body_preview = "*(Awaiting draft)*"
 
             short_id = r["id"][:8]
             sent_str = "Yes" if r["status"] == "APPROVED" else "No"
@@ -1413,13 +1685,22 @@ def load_approvals(draft_filter: str = "ALL", sent_filter: str = "NOT SENT"):
             row_ids.append(r["id"][:8])
 
         if not table_rows:
-            return "<p style='color:#94a3b8;padding:12px;'>No approvals found matching the active filters.</p>", "No approvals found matching the active filters."
+            return (
+                "<p style='color:#94a3b8;padding:12px;'>No approvals found matching the active filters.</p>",
+                "No approvals found matching the active filters.",
+            )
 
-        html = _build_html_table(["ID", "Email Sent", "Type", "To", "Subject", "Preview", "Created"], table_rows, row_ids=row_ids, target_elem_id="approval-hidden-id", checkboxes=True)
+        html = _build_html_table(
+            ["ID", "Email Sent", "Type", "To", "Subject", "Preview", "Created"],
+            table_rows,
+            row_ids=row_ids,
+            target_elem_id="approval-hidden-id",
+            checkboxes=True,
+        )
         return html, f"{len(table_rows)} approval(s) found"
     except Exception as e:
-        import html
-        return f"<p style='color:#ef4444;'>Error: {html.escape(str(e))}</p>", f"Error: {e}"
+        import html as _h
+        return f"<p style='color:#ef4444;'>Error: {_h.escape(str(e))}</p>", f"Error: {e}"
 
 
 def load_approval_detail_by_id(selected_val: str):
@@ -2935,59 +3216,225 @@ with gr.Blocks(title="Career Tracker") as app:
 
             # ── APPROVALS ────────────────────────────────────────────────────
             with gr.Tab("Approvals") as tab_approvals:
-                gr.Markdown("### Review AI-Generated Drafts\nPaste an Approval ID below to preview the full draft. No email is sent until you approve it.")
+                gr.Markdown("### Review AI-Generated Actions\nApprovals are split into two categories based on the required action.")
 
-                with gr.Row():
-                    approval_draft_filter = gr.Dropdown(["ALL", "DRAFTED", "AWAITING_DRAFTING"], value="ALL", label="Drafting Status")
-                    approval_sent_filter = gr.Dropdown(["NOT SENT", "SENT", "ALL"], value="NOT SENT", label="Email Sent")
-                    refresh_approvals_btn = gr.Button("Refresh", variant="secondary")
+                with gr.Tabs() as approval_subtabs:
 
-                approvals_status = gr.Markdown("Loading...")
-                approvals_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
+                    # ── SUB-TAB 1: Send Mail ──────────────────────────────────
+                    with gr.Tab("✉️ Send Mail") as subtab_send_mail:
+                        gr.Markdown(
+                            "**Email drafts** generated by AI for recruiter replies and invite responses. "
+                            "No email is sent until you approve."
+                        )
 
-                # Hidden textbox and button that receive the clicked row ID via JS
-                approval_id_input = gr.Textbox(value="", elem_id="approval-hidden-id", elem_classes="hidden-textbox")
-                approval_selected_ids = gr.Textbox(value="", elem_id="approval-selected-ids", elem_classes="hidden-textbox")
-                approval_hidden_btn = gr.Button("Hidden", elem_id="approval-hidden-btn", elem_classes="hidden-textbox")
-                approval_detail = gr.HTML("<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row in the table above to preview.</p>")
+                        with gr.Row():
+                            sm_draft_filter = gr.Dropdown(
+                                ["ALL", "DRAFTED", "AWAITING_DRAFTING"],
+                                value="ALL",
+                                label="Drafting Status",
+                            )
+                            sm_sent_filter = gr.Dropdown(
+                                ["NOT SENT", "SENT", "ALL"],
+                                value="NOT SENT",
+                                label="Email Sent",
+                            )
+                            sm_refresh_btn = gr.Button("🔄 Refresh", variant="secondary")
 
-                with gr.Row():
-                    interactive_send_btn = gr.Button("Interactive Send Selected", variant="primary", elem_id="run-btn")
-                    reject_btn  = gr.Button("Reject", variant="stop", elem_id="reject-btn")
+                        sm_status = gr.Markdown("Click **Refresh** to load drafts.")
+                        sm_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
 
-                def refresh_approvals_fn(draft_f, sent_f):
-                    print(f"[DEBUG] refresh_approvals_fn: draft_f={draft_f!r}, sent_f={sent_f!r}")
-                    html, msg = load_approvals(draft_f, sent_f)
-                    return html, msg
+                        # Hidden elements for JS row-click
+                        approval_id_input    = gr.Textbox(value="", elem_id="approval-hidden-id",    elem_classes="hidden-textbox")
+                        approval_selected_ids = gr.Textbox(value="", elem_id="approval-selected-ids", elem_classes="hidden-textbox")
+                        approval_hidden_btn  = gr.Button("Hidden", elem_id="approval-hidden-btn",  elem_classes="hidden-textbox")
 
-                refresh_approvals_btn.click(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
-                approval_draft_filter.change(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
-                approval_sent_filter.change(refresh_approvals_fn, inputs=[approval_draft_filter, approval_sent_filter], outputs=[approvals_table, approvals_status])
+                        approval_detail = gr.HTML(
+                            "<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row in the table above to preview.</p>"
+                        )
 
-                def on_tab_select():
-                    print("[DEBUG] on_tab_select: resetting filters to ALL, NOT SENT")
-                    html, msg = load_approvals("ALL", "NOT SENT")
-                    return html, msg, "ALL", "NOT SENT"
+                        with gr.Row():
+                            interactive_send_btn = gr.Button("⚡ Interactive Send Selected", variant="primary", elem_id="run-btn")
+                            sm_reject_btn        = gr.Button("✖ Reject", variant="stop", elem_id="reject-btn")
 
-                tab_approvals.select(on_tab_select, outputs=[approvals_table, approvals_status, approval_draft_filter, approval_sent_filter])
+                        def refresh_sm(draft_f, sent_f):
+                            return load_sent_mail_approvals(draft_f, sent_f)
 
-                approval_hidden_btn.click(
-                    load_approval_detail_by_id,
-                    inputs=[approval_id_input],
-                    outputs=[approval_detail]
-                )
+                        sm_refresh_btn.click(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
+                        sm_draft_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
+                        sm_sent_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
 
-                # Wrap action so table reloads with current filter
-                def reject_wrapper(short_id, draft_f, sent_f):
-                    _, msg = reject_action(short_id, "")
-                    html, tmsg = load_approvals(draft_f, sent_f)
-                    return html, f"{msg} | {tmsg}"
 
-                reject_btn.click(
-                    reject_wrapper,
-                    inputs=[approval_id_input, approval_draft_filter, approval_sent_filter],
-                    outputs=[approvals_table, approvals_status]
-                )
+
+                        approval_hidden_btn.click(
+                            load_approval_detail_by_id,
+                            inputs=[approval_id_input],
+                            outputs=[approval_detail],
+                        )
+
+                        def sm_reject_wrapper(short_id, draft_f, sent_f):
+                            _, msg = reject_action(short_id, "")
+                            html, tmsg = load_sent_mail_approvals(draft_f, sent_f)
+                            return html, f"{msg} | {tmsg}"
+
+                        sm_reject_btn.click(
+                            sm_reject_wrapper,
+                            inputs=[approval_id_input, sm_draft_filter, sm_sent_filter],
+                            outputs=[sm_table, sm_status],
+                        )
+
+                    # ── SUB-TAB 2: Apply via Portal ───────────────────────────
+                    with gr.Tab("🌐 Apply via Portal") as subtab_agent_apply:
+                        gr.Markdown(
+                            "**Portal job applications** — Naukri, LinkedIn, or other platforms sent you an invite. "
+                            "Click the apply link to apply directly on the portal, then mark it as applied."
+                        )
+
+                        with gr.Row():
+                            aa_sent_filter = gr.Dropdown(
+                                ["NOT APPLIED", "APPLIED", "ALL"],
+                                value="NOT APPLIED",
+                                label="Applied Status",
+                            )
+                            aa_refresh_btn = gr.Button("🔄 Refresh", variant="secondary")
+
+                        aa_status = gr.Markdown("Click **Refresh** to load portal applications.")
+                        aa_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
+
+                        # Hidden elements for JS row-click (separate elem_ids for portal tab)
+                        agent_apply_id_input  = gr.Textbox(value="", elem_id="agent-apply-hidden-id",  elem_classes="hidden-textbox")
+                        agent_apply_hidden_btn = gr.Button("Hidden", elem_id="agent-apply-hidden-btn", elem_classes="hidden-textbox")
+
+                        aa_detail = gr.HTML(
+                            "<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row to see the full email body and apply link.</p>"
+                        )
+
+                        with gr.Row():
+                            aa_mark_applied_btn = gr.Button("✅ Mark as Applied", variant="primary")
+                            aa_reject_btn       = gr.Button("✖ Reject / Skip", variant="stop")
+
+                        def refresh_aa(sent_f):
+                            return load_agent_apply_approvals(sent_f)
+
+                        aa_refresh_btn.click(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_status])
+                        aa_sent_filter.change(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_status])
+
+
+
+                        def load_aa_detail(short_id):
+                            """Show the email body and apply link for an agent_apply entry."""
+                            if not short_id or not short_id.strip():
+                                return "<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row to see details.</p>"
+                            sid = short_id.strip().rstrip("...")
+                            try:
+                                db = _get_db()
+                                rows = db.execute(
+                                    "SELECT id, payload, status, created_at FROM approval_queue WHERE id LIKE ?",
+                                    (f"{sid}%",)
+                                )
+                                if not rows:
+                                    return f"<p style='color:#ef4444; padding:12px;'>No entry found for ID '{sid}'.</p>"
+                                r = rows[0]
+                                p = json.loads(r.get("payload", "{}"))
+                                apply_url   = p.get("apply_url") or ""
+                                email_body  = p.get("email_body") or ""
+                                email_subj  = p.get("email_subject") or "—"
+                                email_from  = p.get("email_sender") or "—"
+                                status_val  = r.get("status", "")
+                                status_badge = (
+                                    "<span style='background:#064e3b;color:#34d399;border:1px solid #047857;"
+                                    "padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600;'>✅ Applied</span>"
+                                    if status_val == "APPROVED"
+                                    else "<span style='background:#172554;color:#93c5fd;border:1px solid #1e40af;"
+                                    "padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600;'>⏳ Pending</span>"
+                                )
+                                url_section = (
+                                    f"<a href='{_html.escape(apply_url)}' target='_blank' "
+                                    f"style='display:inline-block;background:#0ea5e9;color:white;"
+                                    f"padding:8px 18px;border-radius:6px;text-decoration:none;"
+                                    f"font-weight:600;font-size:14px;margin:8px 0;'>"
+                                    f"🔗 Open Apply Link</a>"
+                                    if apply_url
+                                    else "<p style='color:#64748b;font-style:italic;'>No apply URL extracted from this email. "
+                                    "Check the body below to find the link manually.</p>"
+                                )
+                                body_escaped = _html.escape(email_body)
+                                return f"""
+                                <div style='font-family:inherit;color:#f8fafc;padding:4px;'>
+                                  <div style='background:#1e293b;border:1px solid #334155;border-radius:8px;padding:16px;margin-bottom:12px;'>
+                                    <div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;'>
+                                      <span style='font-size:14px;font-weight:700;color:#f1f5f9;text-transform:uppercase;letter-spacing:.05em;'>Portal Application</span>
+                                      {status_badge}
+                                    </div>
+                                    <div style='display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;'>
+                                      <div><span style='color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.05em;display:block;'>From</span>
+                                        <strong style='color:#f8fafc;'>{_html.escape(email_from)}</strong></div>
+                                      <div><span style='color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.05em;display:block;'>Subject</span>
+                                        <strong style='color:#f8fafc;'>{_html.escape(email_subj)}</strong></div>
+                                    </div>
+                                    <div style='margin-bottom:12px;'>{url_section}</div>
+                                    <div style='color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;'>Email Body</div>
+                                    <div style='background:#0f172a;border:1px solid #334155;border-radius:6px;padding:14px;
+                                                font-family:monospace;font-size:12px;color:#e2e8f0;white-space:pre-wrap;
+                                                word-break:break-word;max-height:300px;overflow-y:auto;line-height:1.6;'>{body_escaped}</div>
+                                  </div>
+                                </div>
+                                """
+                            except Exception as e:
+                                return f"<p style='color:#ef4444; padding:12px;'>Error: {_html.escape(str(e))}</p>"
+
+                        agent_apply_hidden_btn.click(
+                            load_aa_detail,
+                            inputs=[agent_apply_id_input],
+                            outputs=[aa_detail],
+                        )
+
+                        def aa_mark_applied(short_id, sent_f):
+                            if not short_id or not short_id.strip():
+                                html, msg = load_agent_apply_approvals(sent_f)
+                                return html, "Please select a row first."
+                            sid = short_id.strip().rstrip("...")
+                            try:
+                                db = _get_db()
+                                rows = db.execute(
+                                    "SELECT id FROM approval_queue WHERE id LIKE ? AND action_type='agent_apply'",
+                                    (f"{sid}%",)
+                                )
+                                if not rows:
+                                    html, _ = load_agent_apply_approvals(sent_f)
+                                    return html, f"No portal application found for ID '{sid}'."
+                                full_id = rows[0]["id"]
+                                now = datetime.utcnow().isoformat()
+                                db.execute_write(
+                                    "UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?",
+                                    (now, full_id)
+                                )
+                                _get_event_repo().log("portal_applied", "approval", full_id, {"via": "ui_button"})
+                                html, tmsg = load_agent_apply_approvals(sent_f)
+                                return html, f"✅ Marked '{sid}' as Applied! {tmsg}"
+                            except Exception as e:
+                                html, _ = load_agent_apply_approvals(sent_f)
+                                return html, f"Error: {e}"
+
+                        aa_mark_applied_btn.click(
+                            aa_mark_applied,
+                            inputs=[agent_apply_id_input, aa_sent_filter],
+                            outputs=[aa_table, aa_status],
+                        )
+
+                        def aa_reject_wrapper(short_id, sent_f):
+                            _, msg = reject_action(short_id, "Skipped via portal tab")
+                            html, tmsg = load_agent_apply_approvals(sent_f)
+                            return html, f"{msg} | {tmsg}"
+
+                        aa_reject_btn.click(
+                            aa_reject_wrapper,
+                            inputs=[agent_apply_id_input, aa_sent_filter],
+                            outputs=[aa_table, aa_status],
+                        )
+
+                # No auto-load on tab click — Refresh buttons handle loading.
+                # (tab.select() with DB queries causes Gradio freeze on Windows)
+
 
             # ── SETTINGS ─────────────────────────────────────────────────────
             with gr.Tab("Settings"):

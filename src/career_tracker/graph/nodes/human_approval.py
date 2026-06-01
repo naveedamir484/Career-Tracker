@@ -3,11 +3,18 @@
 This node creates approval queue entries and triggers a workflow
 interrupt so the graph pauses until the human reviews the action.
 No email is ever sent without explicit approval.
+
+Action types produced by this node:
+  - ``sent_mail``          — A draft reply was generated; send via Gmail.
+  - ``agent_apply``        — A portal-link job application; no email to send.
+  - ``review_classification`` — Low-confidence classification; human decides.
+  - ``review_action``      — Catch-all for anything else.
 """
 
 from __future__ import annotations
 
 import json
+import re as _re
 
 import structlog
 
@@ -18,16 +25,55 @@ from career_tracker.models.state import WorkflowState
 
 logger = structlog.get_logger(__name__)
 
+# ── URL extraction helpers ────────────────────────────────────────────────────
+
+_PORTAL_KEYWORDS = _re.compile(
+    r"(apply|application|naukri|linkedin|indeed|glassdoor|unstop|internshala"
+    r"|hirist|iimjobs|monster|shine|apna|portal|careers|job)",
+    _re.IGNORECASE,
+)
+
+_URL_PATTERN = _re.compile(
+    r"https?://[^\s<>\"'\]\)]+",
+    _re.IGNORECASE,
+)
+
+
+def _extract_apply_url(text: str) -> str:
+    """Extract the most likely job-application URL from an email body.
+
+    Strategy:
+    1. Find all https?:// URLs.
+    2. Prefer URLs that contain a known portal keyword.
+    3. Fall back to the first URL found.
+    4. Return empty string if no URL exists.
+    """
+    if not text:
+        return ""
+    urls = _URL_PATTERN.findall(text)
+    if not urls:
+        return ""
+    # Prefer portal-keyword URLs
+    for url in urls:
+        if _PORTAL_KEYWORDS.search(url):
+            return url.rstrip(".,;)")
+    # Fallback: first URL
+    return urls[0].rstrip(".,;)")
+
+
+# ── Main node ─────────────────────────────────────────────────────────────────
+
 
 def human_approval_node(state: WorkflowState) -> dict:
     """Create an approval queue entry for the current draft.
 
     This node:
-    1. Packages the draft reply (or other action) into an ApprovalAction.
-    2. Persists it to the approval_queue table.
-    3. Returns the approval as a pending item.
+    1. Determines the correct action category (sent_mail vs agent_apply).
+    2. Packages the relevant data into an ApprovalAction.
+    3. Persists it to the approval_queue table.
+    4. Returns the approval as a pending item.
 
-    The workflow is configured with ``interrupt_before=["human_approval"]``
+    The workflow uses ``interrupt_before=["human_approval"]`` (if enabled)
     so LangGraph will pause execution here, allowing the human to review
     and approve/reject before the graph continues.
     """
@@ -39,17 +85,37 @@ def human_approval_node(state: WorkflowState) -> dict:
 
     category = classification.get("category") if classification else None
 
-    # Determine what action needs approval
+    # ── Determine action type and payload ────────────────────────────────────
     if draft_reply:
-        action_type = "send_email"
+        # An LLM-generated draft exists → this is a send-mail action
+        action_type = "sent_mail"
         payload = {
             "draft": draft_reply,
             "classification": classification,
             "suggested_resume": state.get("suggested_resume"),
             "suggested_cover_letter": state.get("suggested_cover_letter"),
         }
-    elif category in ("APPLY_JOB", "REPLY_RECRUITER") and not draft_reply:
-        action_type = "send_email"
+
+    elif category == "APPLY_JOB" and not draft_reply:
+        # No draft generated → this is a portal / manual-link application.
+        # Extract the apply URL from the email body so the user can click it.
+        email_body = current_email.get("body_text", "") if current_email else ""
+        apply_url = _extract_apply_url(email_body)
+        action_type = "agent_apply"
+        payload = {
+            "draft": None,
+            "classification": classification,
+            "suggested_resume": None,
+            "suggested_cover_letter": None,
+            "email_subject": current_email.get("subject", "") if current_email else "",
+            "email_sender": current_email.get("sender", "") if current_email else "",
+            "email_body": email_body,
+            "apply_url": apply_url,
+        }
+
+    elif category == "REPLY_RECRUITER" and not draft_reply:
+        # Recruiter reply needed but draft is missing — still a mail action
+        action_type = "sent_mail"
         payload = {
             "draft": None,
             "classification": classification,
@@ -59,6 +125,7 @@ def human_approval_node(state: WorkflowState) -> dict:
             "email_sender": current_email.get("sender", "") if current_email else "",
             "email_body": current_email.get("body_text", "") if current_email else "",
         }
+
     elif classification and category == "HUMAN_REVIEW":
         action_type = "review_classification"
         payload = {
@@ -67,6 +134,7 @@ def human_approval_node(state: WorkflowState) -> dict:
             "email_body_preview": (current_email.get("body_text", "")[:500] if current_email else ""),
             "classification": classification,
         }
+
     else:
         action_type = "review_action"
         payload = {
@@ -75,14 +143,13 @@ def human_approval_node(state: WorkflowState) -> dict:
             "recruiter_info": state.get("recruiter_info"),
         }
 
-    # Create the approval action
+    # ── Create and persist the approval action ────────────────────────────────
     action = ApprovalAction(
         action_type=action_type,
         payload=payload,
         related_email_id=current_email.get("message_id") if current_email else None,
     )
 
-    # Persist to database
     try:
         db = get_database()
         db.execute_write(
