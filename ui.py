@@ -3383,7 +3383,7 @@ with gr.Blocks(title="Career Tracker") as app:
                     )
 
                     with gr.Row():
-                        aa_mark_applied_btn = gr.Button("✅ Mark as Applied", variant="primary")
+                        aa_automate_btn = gr.Button("🤖 Automate Application", variant="primary")
                         aa_reject_btn       = gr.Button("✖ Reject / Skip", variant="stop")
 
                     def refresh_aa(sent_f):
@@ -3459,38 +3459,117 @@ with gr.Blocks(title="Career Tracker") as app:
                         outputs=[aa_detail],
                     )
 
-                    def aa_mark_applied(short_id, sent_f):
+                    def aa_automate_application(history, short_id, sent_f):
+                        import time
+                        history = list(history or [])
                         if not short_id or not short_id.strip():
-                            html, msg = load_agent_apply_approvals(sent_f)
-                            return html, "Please select a row first."
+                            history.append({"role": "assistant", "content": "⚠️ Please select a row first."})
+                            yield history, str(time.time()), gr.skip(), gr.skip()
+                            return
+
                         sid = short_id.strip().rstrip("...")
                         try:
                             db = _get_db()
-                            rows = db.execute(
-                                "SELECT id FROM approval_queue WHERE id LIKE ? AND action_type='agent_apply'",
-                                (f"{sid}%",)
-                            )
+                            rows = db.execute("SELECT id, payload FROM approval_queue WHERE id LIKE ? AND action_type='agent_apply'", (f"{sid}%",))
                             if not rows:
-                                html, _ = load_agent_apply_approvals(sent_f)
-                                return html, f"No portal application found for ID '{sid}'."
+                                history.append({"role": "assistant", "content": f"⚠️ No portal application found for ID '{sid}'."})
+                                yield history, str(time.time()), gr.skip(), gr.skip()
+                                return
+                                
                             full_id = rows[0]["id"]
-                            now = datetime.utcnow().isoformat()
-                            db.execute_write(
-                                "UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?",
-                                (now, full_id)
-                            )
-                            _get_event_repo().log("portal_applied", "approval", full_id, {"via": "ui_button"})
-                            html, tmsg = load_agent_apply_approvals(sent_f)
-                            return html, f"✅ Marked '{sid}' as Applied! {tmsg}"
-                        except Exception as e:
-                            html, _ = load_agent_apply_approvals(sent_f)
-                            return html, f"Error: {e}"
+                            p = json.loads(rows[0]["payload"] or "{}")
+                            apply_url = p.get("apply_url")
+                            
+                            if not apply_url:
+                                history.append({"role": "assistant", "content": "⚠️ No apply URL found in this entry."})
+                                yield history, str(time.time()), gr.skip(), gr.skip()
+                                return
 
-                    aa_mark_applied_btn.click(
-                        aa_mark_applied,
-                        inputs=[agent_apply_id_input, aa_sent_filter],
-                        outputs=[aa_table, aa_status],
-                    )
+                            from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+                            profile = UserProfileRepository().get_default()
+
+                            log_msg_index = len(history)
+                            history.append({"role": "assistant", "content": f"🤖 **Starting Browser Agent**\n\n```bash\nLaunching browser for {apply_url}...\n```"})
+                            yield history, str(time.time()), gr.skip(), gr.skip()
+
+                            import queue as Q
+                            import threading
+                            from career_tracker.agents.browser_agent import run_apply_agent_sync
+                            
+                            log_q = Q.Queue()
+                            def _log_fn(msg):
+                                log_q.put(msg)
+                                
+                            result_dict = {}
+                            
+                            def _worker():
+                                try:
+                                    res = run_apply_agent_sync(apply_url, profile, headless=False, log_fn=_log_fn)
+                                    result_dict["res"] = res
+                                except Exception as e:
+                                    result_dict["res"] = {"success": False, "error": str(e)}
+                                finally:
+                                    log_q.put(None)
+                                    
+                            t = threading.Thread(target=_worker, daemon=True)
+                            t.start()
+                            
+                            lines = []
+                            while True:
+                                new_msgs = False
+                                while True:
+                                    try:
+                                        msg = log_q.get(timeout=0.1 if not new_msgs else 0)
+                                    except Q.Empty:
+                                        break
+                                        
+                                    if msg is None:
+                                        res = result_dict.get("res", {})
+                                        
+                                        # Handle special login required case
+                                        if res.get("success") and "USER_LOGIN_REQUIRED" in str(res.get("final_result", "")):
+                                            history[log_msg_index] = {
+                                                "role": "assistant", 
+                                                "content": f"⚠️ **Login Required**\n\nThe browser agent hit a login page. Please log into the portal in the new window that opened. Once you're logged in, close the window and click **🤖 Automate Application** again!"
+                                            }
+                                            yield history, gr.skip(), gr.skip(), gr.skip()
+                                            return
+                                            
+                                        if res.get("success"):
+                                            now = datetime.utcnow().isoformat()
+                                            db.execute_write("UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?", (now, full_id))
+                                            _get_event_repo().log("portal_applied", "approval", full_id, {"via": "browser_agent"})
+                                            
+                                            history[log_msg_index] = {
+                                                "role": "assistant", 
+                                                "content": f"🤖 **Browser Agent Finished**\n\n```bash\n" + "\\n".join(lines) + f"\n```\n\n✅ **Application successfully submitted!**\n\nResult:\n```\n{res.get('final_result')}\n```"
+                                            }
+                                            html, tmsg = load_agent_apply_approvals(sent_f)
+                                            yield history, gr.skip(), html, f"✅ Automate complete! {tmsg}"
+                                        else:
+                                            history[log_msg_index] = {
+                                                "role": "assistant", 
+                                                "content": f"🤖 **Browser Agent Failed**\n\n```bash\n" + "\\n".join(lines) + f"\n```\n\n❌ **Error:**\n```\n{res.get('error')}\n```"
+                                            }
+                                            yield history, gr.skip(), gr.skip(), gr.skip()
+                                        return
+                                        
+                                    lines.append(msg)
+                                    new_msgs = True
+                                    
+                                if new_msgs:
+                                    history[log_msg_index] = {
+                                        "role": "assistant",
+                                        "content": f"🤖 **Running Browser Agent...**\n\n```bash\n" + "\\n".join(lines) + "\n```"
+                                    }
+                                    yield history, gr.skip(), gr.skip(), gr.skip()
+                                    
+                                if not t.is_alive() and log_q.empty():
+                                    break
+
+                        except Exception as e:
+                            history.append({"role": "assistant", "content": f"❌ Error: {e}"})
+                            yield history, str(time.time()), gr.skip(), gr.skip()
 
                     def aa_reject_wrapper(short_id, sent_f):
                         _, msg = reject_action(short_id, "Skipped via portal tab")
@@ -4277,6 +4356,13 @@ with gr.Blocks(title="Career Tracker") as app:
             start_interactive_approval_session,
             inputs=[chatbot, approval_selected_ids],
             outputs=[chatbot, open_chat_trigger]
+        )
+
+        # Wire Automate Application button in Approvals
+        aa_automate_btn.click(
+            aa_automate_application,
+            inputs=[chatbot, agent_apply_id_input, aa_sent_filter],
+            outputs=[chatbot, open_chat_trigger, aa_table, aa_status],
         )
 
         # Greet user on load with pending count
