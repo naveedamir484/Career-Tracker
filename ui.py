@@ -1346,6 +1346,102 @@ def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[s
 # APPROVALS
 # ════════════════════════════════════════════════════════════════════════════
 
+def reclassify_existing_approvals() -> str:
+    """One-time migration: re-classify old 'send_email' entries into
+    'sent_mail' or 'agent_apply' based on their stored payload.
+
+    Rules:
+    - Has a draft with body content            → sent_mail
+    - classification.category == APPLY_JOB
+      AND no draft body                         → agent_apply (extract URL)
+    - Everything else                           → sent_mail
+
+    Returns a human-readable summary string.
+    """
+    import re as _re_local
+
+    _URL_RE = _re_local.compile(r"https?://[^\s<>\"'\]\)]+", _re_local.IGNORECASE)
+    _PORTAL_RE = _re_local.compile(
+        r"(apply|application|naukri|linkedin|indeed|glassdoor|unstop"
+        r"|internshala|hirist|iimjobs|monster|shine|portal|careers|job)",
+        _re_local.IGNORECASE,
+    )
+
+    def _pick_url(text: str) -> str:
+        urls = _URL_RE.findall(text or "")
+        if not urls:
+            return ""
+        for u in urls:
+            if _PORTAL_RE.search(u):
+                return u.rstrip(".,;)")
+        return urls[0].rstrip(".,;)")
+
+    try:
+        db = _get_db()
+        rows = db.execute(
+            "SELECT id, action_type, payload FROM approval_queue "
+            "WHERE action_type = 'send_email' ORDER BY created_at DESC"
+        )
+        if not rows:
+            return "✅ Nothing to reclassify — no legacy `send_email` entries found."
+
+        sent_mail_count = 0
+        agent_apply_count = 0
+        errors = []
+
+        for r in rows:
+            rid = r["id"]
+            try:
+                p = json.loads(r.get("payload", "{}"))
+            except Exception:
+                p = {}
+
+            draft = p.get("draft") or {}
+            if not isinstance(draft, dict):
+                draft = {}
+
+            body_val = draft.get("body", "")
+            classification = p.get("classification") or {}
+            category = classification.get("category", "") if isinstance(classification, dict) else ""
+            email_body = p.get("email_body") or p.get("email_sender") or ""
+
+            if category == "APPLY_JOB" and not body_val:
+                # → agent_apply
+                apply_url = _pick_url(email_body)
+                new_payload = dict(p)
+                new_payload["apply_url"] = apply_url
+                try:
+                    db.execute_write(
+                        "UPDATE approval_queue SET action_type='agent_apply', payload=? WHERE id=?",
+                        (json.dumps(new_payload, default=str), rid)
+                    )
+                    agent_apply_count += 1
+                except Exception as e:
+                    errors.append(f"{rid[:8]}: {e}")
+            else:
+                # → sent_mail
+                try:
+                    db.execute_write(
+                        "UPDATE approval_queue SET action_type='sent_mail' WHERE id=?",
+                        (rid,)
+                    )
+                    sent_mail_count += 1
+                except Exception as e:
+                    errors.append(f"{rid[:8]}: {e}")
+
+        summary = (
+            f"✅ Reclassified {len(rows)} entries:\n"
+            f"  • ✉️  sent_mail   → {sent_mail_count}\n"
+            f"  • 🌐  agent_apply → {agent_apply_count}"
+        )
+        if errors:
+            summary += f"\n⚠️ Errors on {len(errors)} rows: {'; '.join(errors[:3])}"
+        return summary
+
+    except Exception as e:
+        return f"❌ Migration failed: {e}"
+
+
 def load_sent_mail_approvals(draft_filter: str = "ALL", sent_filter: str = "NOT SENT"):
     """Load sent_mail (and legacy send_email) approval entries.
 
@@ -2062,97 +2158,36 @@ def _review_action(selected_val: str, decision: str, notes: str):
 # APPLICATIONS
 # ════════════════════════════════════════════════════════════════════════════
 
-def load_applications(status_filter: str = "ALL", search: str = ""):
-    """Load applications and return (html_str, status_msg, dropdown_update)."""
-    try:
-        db = _get_db()
-
-        sql = "SELECT * FROM applications"
-        params: list = []
-        clauses = []
-
-        if status_filter and status_filter != "ALL":
-            clauses.append("status = ?")
-            params.append(status_filter)
-
-        if search.strip():
-            clauses.append("(company LIKE ? OR role LIKE ?)")
-            params.extend([f"%{search}%", f"%{search}%"])
-
-        if clauses:
-            sql += " WHERE " + " AND ".join(clauses)
-
-        sql += " ORDER BY updated_at DESC LIMIT 100"
-        rows = db.execute(sql, tuple(params))
-
-        table_rows = []
-        row_ids = []
-        for r in rows:
-            short_id = r.get("id", "")[:8]
-            table_rows.append([
-                r.get("company", "—"),
-                r.get("role", "—"),
-                r.get("status", "—"),
-                r.get("location", "—"),
-                r.get("salary_range", "—"),
-                _format_ist(r.get("applied_at"), date_only=True) if r.get("applied_at") else "—",
-                _format_ist(r.get("updated_at"), date_only=True) if r.get("updated_at") else "—",
-                short_id + "...",
-            ])
-            row_ids.append(short_id)
-
-        html = _build_html_table(["Company", "Role", "Status", "Location", "Salary", "Applied", "Updated", "ID"], table_rows, row_ids=row_ids, target_elem_id="app-hidden-id")
-        return html, f"{len(table_rows)} application(s)"
-    except Exception as e:
-        return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
-
-
-def load_app_detail_by_id(selected_val: str):
-    """Show full application details by short ID."""
-    if not selected_val or not selected_val.strip():
-        return "*Click a row in the table above to see full details.*"
-
-    short_id = selected_val.strip()
-    try:
-        db = _get_db()
-        rows = db.execute("SELECT * FROM applications WHERE id LIKE ?", (f"{short_id}%",))
-        if not rows:
-            return f"No application found with ID starting with '{short_id}'."
-        r = rows[0]
-        app_id = r["id"]
-
-        # Get associated events
-        events = _get_event_repo().get_timeline("application", app_id)
-
-        lines = [
-            f"## {r['company']} — {r['role']}",
-            "",
-            f"**Full ID:** `{app_id}`",
-            f"**Status:** `{r['status']}`",
-            f"**Location:** {r.get('location') or '—'}",
-            f"**Salary:** {r.get('salary_range') or '—'}",
-            f"**URL:** {r.get('url') or '—'}",
-            f"**Applied:** {_format_ist(r.get('applied_at'), date_only=True) if r.get('applied_at') else '—'}",
-            f"**Notes:** {r.get('notes') or '—'}",
-            "",
-            "### Job Description",
-            r.get("job_description") or "—",
-            "",
-            f"### Timeline ({len(events)} events)",
-        ]
-        for e in events[-10:]:
-            ts = _format_ist(e.get("created_at", ""))
-            lines.append(f"- `[{ts}]` **{e['event_type']}**")
-
-        return "\n".join(lines)
-    except Exception as e:
-        return f"Error: {e}"
-
-
 
 # ════════════════════════════════════════════════════════════════════════════
 # EMAILS
 # ════════════════════════════════════════════════════════════════════════════
+
+def fix_old_emails_status() -> str:
+    """One-time migration: fix the status of old emails in the emails table
+    that were stuck in 'PRE-PROCESSED' but have actually been processed.
+    """
+    try:
+        db = _get_db()
+        
+        # 1. Update emails that have an approval queue entry to APPROVED
+        approved_count = db.execute_write(
+            "UPDATE emails SET status = 'APPROVED' WHERE id IN "
+            "(SELECT related_email_id FROM approval_queue WHERE related_email_id IS NOT NULL) "
+            "AND (status IS NULL OR status = 'PRE-PROCESSED')"
+        )
+        
+        # 2. Update emails that were ignored or rejected
+        rejected_count = db.execute_write(
+            "UPDATE emails SET status = 'REJECTED' WHERE id IN "
+            "(SELECT entity_id FROM events WHERE event_type IN ('email_ignored', 'rejection_received')) "
+            "AND (status IS NULL OR status = 'PRE-PROCESSED')"
+        )
+        
+        return f"✅ Fixed {approved_count} emails to APPROVED and {rejected_count} to REJECTED."
+    except Exception as e:
+        return f"❌ Migration failed: {e}"
+
 
 def load_emails(status_filter: str = "ALL", limit: int = 50):
     """Load processed emails and return (html_str, status_msg)."""
@@ -2185,22 +2220,19 @@ def load_emails(status_filter: str = "ALL", limit: int = 50):
         for r in rows:
             full_id = str(r.get("id", ""))
             status = r.get("status") or "PRE-PROCESSED"
-            
-            remark = r.get("classification_reasoning") or "—"
-            if len(remark) > 80:
-                remark = remark[:77] + "..."
-                
+            category = r.get("category") or "—"
+
             table_rows.append([
                 _format_ist(r.get("date") or ""),
                 r.get("sender", "—")[:40],
                 r.get("subject", "—")[:60],
-                remark,
+                category,
                 f"{(r.get('classification_confidence') or 0):.0%}",
                 status,
             ])
             row_ids.append(full_id)
 
-        html = _build_html_table(["Date", "From", "Subject", "LLM Remark", "Confidence", "Status"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id")
+        html = _build_html_table(["Date", "From", "Subject", "Classification", "Confidence", "Status"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id")
         return html, f"{len(table_rows)} email(s)"
     except Exception as e:
         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
@@ -2245,6 +2277,11 @@ def load_email_detail_by_id(selected_val: str):
         import time as _time
         unique_ts = _time.time()
         
+        remark = r.get("classification_reasoning") or ""
+        category = r.get("category") or "UNPROCESSED"
+        confidence = r.get("classification_confidence")
+        confidence_str = f"{confidence:.0%}" if confidence else "—"
+
         html_str = f"""
         <!-- ts={unique_ts} -->
         <div style="padding: 16px; border: 1px solid var(--border-color-primary, #e2e8f0); border-radius: 8px; background: var(--background-fill-primary, transparent);">
@@ -2253,8 +2290,12 @@ def load_email_detail_by_id(selected_val: str):
                 <div><strong style="color: var(--body-text-color, inherit);">From:</strong> {_html_lib.escape(r.get('sender', '—'))}</div>
                 <div><strong style="color: var(--body-text-color, inherit);">To:</strong> {_html_lib.escape(r.get('recipient', '—'))}</div>
                 <div><strong style="color: var(--body-text-color, inherit);">Date:</strong> {_format_ist(r.get('date') or '')}</div>
-                <div><strong style="color: var(--body-text-color, inherit);">Category:</strong> {_html_lib.escape(r.get('category') or 'UNPROCESSED')}</div>
+                <div><strong style="color: var(--body-text-color, inherit);">Category:</strong> {_html_lib.escape(category)}&nbsp;&nbsp;<span style="color:#94a3b8;font-size:0.85em;">({confidence_str} confidence)</span></div>
             </div>
+            {f'''<div style="background:#1e293b;border:1px solid #334155;border-radius:6px;padding:12px 16px;margin-bottom:16px;">
+                <div style="color:#94a3b8;font-size:11px;text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px;">LLM Reasoning</div>
+                <div style="color:#e2e8f0;font-size:13px;line-height:1.6;">{_html_lib.escape(remark)}</div>
+            </div>''' if remark else ''}
             <hr style="border: 0; border-top: 1px solid var(--border-color-primary, #e2e8f0); margin: 16px 0;" />
             <iframe srcdoc="{iframe_src}" style="width: 100%; height: 600px; border: none; background: #ffffff; border-radius: 4px;"></iframe>
         </div>
@@ -3063,7 +3104,7 @@ RULES:
 # BUILD THE UI
 # ════════════════════════════════════════════════════════════════════════════
 
-STATUS_CHOICES = ["ALL", "DISCOVERED", "APPLIED", "SCREENING", "INTERVIEWING", "OFFER", "REJECTED", "WITHDRAWN"]
+
 EMAIL_CATEGORIES = ["ALL", "APPLY_JOB", "REPLY_RECRUITER", "INTERVIEW", "REJECTION", "IGNORE", "HUMAN_REVIEW"]
 
 CSS = """
@@ -3150,6 +3191,27 @@ with gr.Blocks(title="Career Tracker") as app:
             with gr.Tab("Inbox") as tab_emails:
                 gr.Markdown("### Inbox (Processed Emails)")
 
+                # ── One-time migration banner ─────────────────────────────────
+                with gr.Row():
+                    fix_status_btn = gr.Button(
+                        "🔀 Fix Old Emails Status (run once)",
+                        variant="secondary",
+                        scale=3,
+                    )
+                    fix_status_status = gr.Textbox(
+                        value="",
+                        label="Migration Status",
+                        interactive=False,
+                        scale=5,
+                        lines=1,
+                    )
+
+                fix_status_btn.click(
+                    fix_old_emails_status,
+                    inputs=[],
+                    outputs=[fix_status_status],
+                )
+
                 with gr.Row():
                     inbox_status_filter = gr.Dropdown(choices=["ALL", "REJECTED", "PRE-PROCESSED", "APPROVED"], value="ALL", label="Filter by Status", scale=1)
                     email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=1)
@@ -3217,6 +3279,28 @@ with gr.Blocks(title="Career Tracker") as app:
             # ── APPROVALS ────────────────────────────────────────────────────
             with gr.Tab("Approvals") as tab_approvals:
                 gr.Markdown("### Review AI-Generated Actions\nApprovals are split into two sections. Click **Refresh** inside each section to load.")
+
+                # ── One-time migration banner ─────────────────────────────────
+                with gr.Row():
+                    reclassify_btn = gr.Button(
+                        "🔀 Reclassify Existing Entries (run once)",
+                        variant="secondary",
+                        scale=3,
+                    )
+                    reclassify_status = gr.Textbox(
+                        value="",
+                        label="Migration Status",
+                        interactive=False,
+                        scale=5,
+                        lines=2,
+                    )
+
+                reclassify_btn.click(
+                    reclassify_existing_approvals,
+                    inputs=[],
+                    outputs=[reclassify_status],
+                )
+
 
                 # ── SECTION 1: Send Mail ──────────────────────────────────────
                 with gr.Accordion("✉️ Send Mail — AI Email Drafts", open=True):
@@ -4112,37 +4196,7 @@ with gr.Blocks(title="Career Tracker") as app:
                     outputs=[comm_log_html]
                 )
 
-            # ── APPLICATIONS ─────────────────────────────────────────────────
-            with gr.Tab("Applications") as tab_applications:
 
-                gr.Markdown("### All Tracked Job Applications")
-
-                with gr.Row():
-                    status_filter = gr.Dropdown(choices=STATUS_CHOICES, value="ALL", label="Filter by Status", scale=1)
-                    search_box    = gr.Textbox(label="Search company / role", scale=3)
-                    refresh_apps_btn = gr.Button("Search", scale=1)
-
-                apps_status = gr.Markdown("Loading...")
-                apps_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Search to load.</p>")
-
-                # Hidden textbox and button that receive the clicked row ID via JS
-                app_id_input = gr.Textbox(value="", elem_id="app-hidden-id", elem_classes="hidden-textbox")
-                app_hidden_btn = gr.Button("Hidden", elem_id="app-hidden-btn", elem_classes="hidden-textbox")
-                app_detail = gr.Markdown("*Click a row in the table above to see full details.*")
-
-                def refresh_apps(status, search):
-                    html, msg = load_applications(status, search)
-                    return html, msg
-
-                refresh_apps_btn.click(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
-                status_filter.change(refresh_apps, inputs=[status_filter, search_box], outputs=[apps_table, apps_status])
-                tab_applications.select(lambda: load_applications(), outputs=[apps_table, apps_status])
-
-                app_hidden_btn.click(
-                    load_app_detail_by_id,
-                    inputs=[app_id_input],
-                    outputs=[app_detail]
-                )
 
     # ── AI Assistant Chatbot Overlay ──────────────────────────────
     floating_btn = gr.Button("🤖", elem_id="floating-chat-btn")

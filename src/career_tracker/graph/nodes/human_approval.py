@@ -184,6 +184,21 @@ def human_approval_node(state: WorkflowState) -> dict:
     except Exception as e:
         logger.error("node.human_approval.db_error", error=str(e))
 
+    # Mark the email as APPROVED in the emails table — it has been fully
+    # processed by the workflow; the approval queue entry tracks the
+    # send/apply action separately.
+    if action.related_email_id:
+        try:
+            from career_tracker.db.database import get_database
+            _db = get_database()
+            _db.execute_write(
+                "UPDATE emails SET status='APPROVED' WHERE id=?",
+                (action.related_email_id,)
+            )
+            logger.info("node.human_approval.email_marked_approved", email_id=action.related_email_id)
+        except Exception as _e:
+            logger.error("node.human_approval.email_status_error", error=str(_e))
+
     return {
         "pending_approvals": [action.model_dump(mode="json")],
         "current_node": "human_approval",
