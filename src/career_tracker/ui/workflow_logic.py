@@ -148,7 +148,7 @@ def run_workflow_from_inbox(history: list, status_filter: str = "ALL", limit: in
             "role": "assistant",
             "content": "⚠️ **Workflow is already running.** Please wait for the current run to finish."
         })
-        yield history, gr.skip(), gr.skip(), gr.skip()
+        yield history, gr.skip(), gr.skip(), gr.skip(), build_progress_html(0, "")
         return
 
     _workflow_running = True
@@ -162,7 +162,7 @@ def run_workflow_from_inbox(history: list, status_filter: str = "ALL", limit: in
     
     # Yield immediately to open chatbot and show the initial log
     # We update the invisible `open_chat_trigger` with a new value
-    yield history, str(time.time()), gr.skip(), gr.skip()
+    yield history, str(time.time()), gr.skip(), gr.skip(), build_progress_html(1.0, "Initializing batch run...")
 
     import queue as Q
     import threading
@@ -197,7 +197,7 @@ def run_workflow_from_inbox(history: list, status_filter: str = "ALL", limit: in
                         html, status = f"<p style='color:red;'>Error reloading emails: {e}</p>", f"Error: {e}"
                         heading = f"<div style='font-size:14px;font-weight:600;color:#ef4444;margin:16px 0 4px;border-bottom:1px solid rgba(239,68,68,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#f87171;'>{status}</span></div>"
                         
-                    yield history, gr.skip(), html, heading
+                    yield history, gr.skip(), html, heading, build_progress_html(0, "")
                     return
                 
                 lines.append(msg)
@@ -208,7 +208,8 @@ def run_workflow_from_inbox(history: list, status_filter: str = "ALL", limit: in
                     "role": "assistant",
                     "content": "⚙️ **Running Workflow...**\n\n```bash\n" + "\n".join(lines) + "\n```"
                 }
-                yield history, gr.skip(), gr.skip(), gr.skip()
+                last_msg = lines[-1][:80] + "..." if lines and len(lines[-1]) > 80 else (lines[-1] if lines else "Running...")
+                yield history, gr.skip(), gr.skip(), gr.skip(), build_progress_html(1.0, last_msg)
                 
             # If thread died for some reason, break
             if not t.is_alive() and log_q.empty():
@@ -219,7 +220,7 @@ def run_workflow_from_inbox(history: list, status_filter: str = "ALL", limit: in
             "role": "assistant",
             "content": f"⚙️ **Workflow Error**\n\n```bash\n" + "\n".join(lines) + f"\n\n[CRITICAL ERROR] {e}\n```"
         }
-        yield history, gr.skip(), gr.skip(), gr.skip()
+        yield history, gr.skip(), gr.skip(), gr.skip(), build_progress_html(0, "")
     finally:
         _workflow_running = False
 

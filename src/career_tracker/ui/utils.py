@@ -25,8 +25,24 @@ import html as _html
 __all__ = [
     '_format_ist', '_get_db', '_get_app_repo', '_get_email_repo',
     '_get_event_repo', '_get_settings', '_days_old', '_build_html_table',
-    '_html', '_wrap_modal',
+    '_html', '_wrap_modal', 'build_progress_html'
 ]
+
+def build_progress_html(pct: float, msg: str) -> str:
+    if pct <= 0 and not msg:
+        return """
+        <div id="global-progress-bar-container" style="position: fixed; top: 0; left: 0; width: 100%; height: 8px; background: rgba(30, 41, 59, 0.5); z-index: 100000; overflow: hidden; border-radius: 0; pointer-events: none;">
+            <div style="width: 0%; height: 100%; background: linear-gradient(90deg, #ef4444, #fca5a5, #ef4444); transition: width 0.3s ease;"></div>
+        </div>
+        """
+    return f"""
+    <div id="global-progress-bar-container" style="position: fixed; top: 0; left: 0; width: 100%; height: 8px; background: rgba(30, 41, 59, 0.8); z-index: 100000; overflow: hidden; border-radius: 0; pointer-events: none;">
+        <div style="width: {pct*100}%; height: 100%; background: linear-gradient(90deg, #ef4444, #fca5a5, #ef4444); background-size: 200% 100%; animation: rgb-shift 2s linear infinite; transition: width 0.3s ease;"></div>
+    </div>
+    <div style="position: fixed; top: 14px; left: 50%; transform: translateX(-50%); font-size: 13px; color: #fca5a5; font-weight: 600; background: rgba(15, 23, 42, 0.95); padding: 6px 16px; border-radius: 12px; backdrop-filter: blur(8px); border: 1px solid rgba(239, 68, 68, 0.4); box-shadow: 0 4px 12px rgba(0,0,0,0.5); z-index: 100001; text-align: center; max-width: 80%; pointer-events: none;">
+        {msg}
+    </div>
+    """
 
 
 def _format_ist(date_str: str, date_only: bool = False) -> str:

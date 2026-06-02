@@ -260,23 +260,6 @@ button:hover, .gr-button:hover {
 }
 """
 
-def build_progress_html(pct: float, msg: str) -> str:
-    if pct <= 0 and not msg:
-        # Mostly empty, no message
-        return """
-        <div id="global-progress-bar-container" style="position: fixed; top: 0; left: 0; width: 100%; height: 8px; background: rgba(30, 41, 59, 0.5); z-index: 100000; overflow: hidden; border-radius: 0; pointer-events: none;">
-            <div style="width: 0%; height: 100%; background: linear-gradient(90deg, #ef4444, #fca5a5, #ef4444); transition: width 0.3s ease;"></div>
-        </div>
-        """
-    return f"""
-    <div id="global-progress-bar-container" style="position: fixed; top: 0; left: 0; width: 100%; height: 8px; background: rgba(30, 41, 59, 0.8); z-index: 100000; overflow: hidden; border-radius: 0; pointer-events: none;">
-        <div style="width: {pct*100}%; height: 100%; background: linear-gradient(90deg, #ef4444, #fca5a5, #ef4444); background-size: 200% 100%; animation: rgb-shift 2s linear infinite; transition: width 0.3s ease;"></div>
-    </div>
-    <div style="position: fixed; top: 14px; left: 50%; transform: translateX(-50%); font-size: 13px; color: #fca5a5; font-weight: 600; background: rgba(15, 23, 42, 0.95); padding: 6px 16px; border-radius: 12px; backdrop-filter: blur(8px); border: 1px solid rgba(239, 68, 68, 0.4); box-shadow: 0 4px 12px rgba(0,0,0,0.5); z-index: 100001; text-align: center; max-width: 80%; pointer-events: none;">
-        {msg}
-    </div>
-    """
-
 with gr.Blocks(title="Career Tracker") as app:
     # ── Global UI Overlays ──
     global_progress_ui = gr.HTML(value=build_progress_html(0, ""))
@@ -570,7 +553,7 @@ with gr.Blocks(title="Career Tracker") as app:
                     history = list(history or [])
                     if not short_id or not short_id.strip():
                         history.append({"role": "assistant", "content": "⚠️ Please select a row first."})
-                        yield history, str(time.time()), gr.skip(), gr.skip()
+                        yield history, str(time.time()), gr.skip(), gr.skip(), build_progress_html(0, "")
                         return
 
                     sid = short_id.strip().rstrip("...")
@@ -579,7 +562,7 @@ with gr.Blocks(title="Career Tracker") as app:
                         rows = db.execute("SELECT id, payload FROM approval_queue WHERE id LIKE ? AND action_type='agent_apply'", (f"{sid}%",))
                         if not rows:
                             history.append({"role": "assistant", "content": f"⚠️ No portal application found for ID '{sid}'."})
-                            yield history, str(time.time()), gr.skip(), gr.skip()
+                            yield history, str(time.time()), gr.skip(), gr.skip(), build_progress_html(0, "")
                             return
                             
                         full_id = rows[0]["id"]
@@ -588,7 +571,7 @@ with gr.Blocks(title="Career Tracker") as app:
                         
                         if not apply_url:
                             history.append({"role": "assistant", "content": "⚠️ No apply URL found in this entry."})
-                            yield history, str(time.time()), gr.skip(), gr.skip()
+                            yield history, str(time.time()), gr.skip(), gr.skip(), build_progress_html(0, "")
                             return
 
                         from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
@@ -596,7 +579,7 @@ with gr.Blocks(title="Career Tracker") as app:
 
                         log_msg_index = len(history)
                         history.append({"role": "assistant", "content": f"🤖 **Starting Browser Agent**\n\n```bash\nLaunching browser for {apply_url}...\n```"})
-                        yield history, str(time.time()), gr.skip(), gr.skip()
+                        yield history, str(time.time()), gr.skip(), gr.skip(), build_progress_html(1.0, f"Launching browser...")
 
                         import queue as Q
                         import threading
@@ -637,7 +620,7 @@ with gr.Blocks(title="Career Tracker") as app:
                                             "role": "assistant", 
                                             "content": f"⚠️ **Login Required**\n\nPlease log into the portal, then click **🤖 Automate** again!"
                                         }
-                                        yield history, gr.skip(), gr.skip(), gr.skip()
+                                        yield history, gr.skip(), gr.skip(), gr.skip(), build_progress_html(0, "")
                                         return
                                         
                                     if res.get("success"):
@@ -651,13 +634,13 @@ with gr.Blocks(title="Career Tracker") as app:
                                         }
                                         html, tmsg = load_agent_apply_approvals(sent_f)
                                         heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>🌐 Portal Applications: <span style='font-weight:normal;color:#7dd3fc;'>✅ Automate complete! {tmsg}</span></div>"
-                                        yield history, gr.skip(), html, heading
+                                        yield history, gr.skip(), html, heading, build_progress_html(0, "")
                                     else:
                                         history[log_msg_index] = {
                                             "role": "assistant", 
                                             "content": f"🤖 **Browser Agent Failed**\n\n```bash\n" + "\\n".join(lines) + f"\n```\n\n❌ **Error:** {res.get('error')}"
                                         }
-                                        yield history, gr.skip(), gr.skip(), gr.skip()
+                                        yield history, gr.skip(), gr.skip(), gr.skip(), build_progress_html(0, "")
                                     return
                                     
                                 lines.append(msg)
@@ -668,14 +651,15 @@ with gr.Blocks(title="Career Tracker") as app:
                                     "role": "assistant",
                                     "content": f"🤖 **Running Browser Agent...**\n\n```bash\n" + "\\n".join(lines) + "\n```"
                                 }
-                                yield history, gr.skip(), gr.skip(), gr.skip()
+                                last_msg = lines[-1][:80] + "..." if lines and len(lines[-1]) > 80 else (lines[-1] if lines else "Running...")
+                                yield history, gr.skip(), gr.skip(), gr.skip(), build_progress_html(1.0, last_msg)
                                 
                             if not t.is_alive() and log_q.empty():
                                 break
 
                     except Exception as e:
                         history.append({"role": "assistant", "content": f"❌ Error: {e}"})
-                        yield history, str(time.time()), gr.skip(), gr.skip()
+                        yield history, str(time.time()), gr.skip(), gr.skip(), build_progress_html(0, "")
 
                 def aa_reject_wrapper(short_id, sent_f):
                     _, msg = reject_action(short_id, "Skipped via portal tab")
@@ -1473,8 +1457,7 @@ with gr.Blocks(title="Career Tracker") as app:
         run_workflow_btn.click(
             run_workflow_from_inbox,
             inputs=[chatbot, inbox_status_filter, email_limit],
-            outputs=[chatbot, open_chat_trigger, emails_table, emails_heading],
-            show_progress="minimal"
+            outputs=[chatbot, open_chat_trigger, emails_table, emails_heading, global_progress_ui]
         )
 
         # Wire Interactive Send Selected button in Approvals to session starter
@@ -1489,8 +1472,7 @@ with gr.Blocks(title="Career Tracker") as app:
         aa_automate_btn.click(
             aa_automate_application,
             inputs=[chatbot, agent_apply_id_input, aa_sent_filter],
-            outputs=[chatbot, open_chat_trigger, aa_table, aa_heading],
-            show_progress="minimal"
+            outputs=[chatbot, open_chat_trigger, aa_table, aa_heading, global_progress_ui]
         )
 
         # Greet user on load with pending count
