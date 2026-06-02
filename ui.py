@@ -3165,6 +3165,63 @@ body { font-family: 'Segoe UI', sans-serif; }
 }
 """
 
+def explore_memory(collection_name: str, query: str = ""):
+    from career_tracker.memory.store import get_memory_store
+    import html as _h
+    import json
+    
+    try:
+        store = get_memory_store()
+        coll = store._get_collection(collection_name)
+        
+        if query.strip():
+            results = store.search(collection_name, query.strip(), n_results=50)
+            items = []
+            for r in results:
+                items.append({
+                    "id": r["id"],
+                    "content": r["content"],
+                    "metadata": r["metadata"],
+                    "dist": r.get("distance")
+                })
+        else:
+            data = coll.get()
+            docs = data.get("documents", [])
+            metas = data.get("metadatas", [])
+            ids = data.get("ids", [])
+            items = []
+            for idx in range(len(ids)):
+                items.append({
+                    "id": ids[idx],
+                    "content": docs[idx] if docs[idx] else "",
+                    "metadata": metas[idx] if metas[idx] else {},
+                    "dist": None
+                })
+            
+        if not items:
+            return f"<p style='color:#94a3b8;padding:16px;'>No records found in '{collection_name}'.</p>"
+            
+        cards = ""
+        for it in items:
+            dist_badge = f"<span style='font-size:11px;color:#cbd5e1;background:rgba(255,255,255,0.1);padding:2px 6px;border-radius:4px;'>Distance: {it['dist']:.3f}</span>" if it["dist"] is not None else ""
+            meta_str = json.dumps(it["metadata"], indent=2) if it["metadata"] else "{}"
+            cards += f'''
+            <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:8px;padding:14px;margin-bottom:12px;">
+                <div style="display:flex;justify-content:space-between;margin-bottom:8px;">
+                    <span style="font-size:12px;font-family:monospace;color:#38bdf8;">ID: {_h.escape(it['id'])}</span>
+                    {dist_badge}
+                </div>
+                <div style="font-size:14px;color:#e2e8f0;white-space:pre-wrap;margin-bottom:10px;line-height:1.5;">{_h.escape(it['content'])}</div>
+                <details>
+                    <summary style="font-size:12px;color:#94a3b8;cursor:pointer;user-select:none;">View Metadata</summary>
+                    <pre style="background:#0f172a;padding:8px;border-radius:4px;font-size:11px;color:#a78bfa;margin-top:6px;overflow-x:auto;">{_h.escape(meta_str)}</pre>
+                </details>
+            </div>
+            '''
+            
+        return f"<div style='max-height:600px;overflow-y:auto;padding-right:8px;'>{cards}</div>"
+    except Exception as e:
+        return f"<p style='color:#ef4444;'>Error: {e}</p>"
 
 with gr.Blocks(title="Career Tracker") as app:
 
@@ -3257,6 +3314,23 @@ with gr.Blocks(title="Career Tracker") as app:
                     try:
                         db = _get_db()
                         db.execute_write("UPDATE emails SET status = ? WHERE id = ?", (new_status, email_id.strip()))
+                        
+                        if new_status == "APPROVED":
+                            rows = db.execute("SELECT id FROM approval_queue WHERE related_email_id = ?", (email_id.strip(),))
+                            if not rows:
+                                import uuid, json
+                                from datetime import datetime, timezone
+                                now = datetime.now(timezone.utc).isoformat()
+                                e_rows = db.execute("SELECT sender, subject FROM emails WHERE id = ?", (email_id.strip(),))
+                                sender = e_rows[0]["sender"] if e_rows else ""
+                                subj = e_rows[0]["subject"] if e_rows else ""
+                                draft_payload = json.dumps({"draft": {"to": sender or "", "subject": "Re: " + (subj or ""), "body": ""}})
+                                db.execute_write(
+                                    "INSERT INTO approval_queue (id, related_email_id, action_type, status, payload, created_at) "
+                                    "VALUES (?, ?, 'send_email', 'PENDING_APPROVAL', ?, ?)",
+                                    (str(uuid.uuid4()), email_id.strip(), draft_payload, now)
+                                )
+                                
                         html, msg = load_emails(status_f, int(lim))
                         return html, f"Status manually updated to '{new_status}'! " + msg
                     except Exception as e:
@@ -3587,6 +3661,25 @@ with gr.Blocks(title="Career Tracker") as app:
 
 
 
+
+            # ── MEMORY EXPLORER ─────────────────────────────────────────────
+            with gr.Tab("Memory (ChromaDB)"):
+                gr.Markdown("### Vector Memory Explorer\nView and search the semantic memory collections used by the AI agent.")
+                with gr.Row():
+                    mem_collection = gr.Dropdown(
+                        choices=["approved_responses", "successful_applications", "recruiter_conversations", "interview_invitations"],
+                        value="approved_responses",
+                        label="Memory Collection",
+                        scale=1
+                    )
+                    mem_search = gr.Textbox(label="Semantic Search Query (Leave blank to load all)", placeholder="e.g. 'Software Engineer role at Google'", scale=2)
+                with gr.Row():
+                    mem_btn = gr.Button("🔍 Search / Load", variant="primary")
+                
+                mem_output = gr.HTML(label="Results", value="<p style='color:#94a3b8;padding:16px;'>Select a collection and click Search.</p>")
+                
+                mem_btn.click(explore_memory, inputs=[mem_collection, mem_search], outputs=[mem_output])
+                mem_collection.change(explore_memory, inputs=[mem_collection, mem_search], outputs=[mem_output])
 
             # ── SETTINGS ─────────────────────────────────────────────────────
             with gr.Tab("Settings"):
@@ -4386,6 +4479,7 @@ if __name__ == "__main__":
     print("=" * 60)
     print(" Career Tracker UI")
     print(" Opening at http://localhost:7860")
+    print(" Database UI: http://127.0.0.1:8081 (via sqlite-web)")
     print("=" * 60)
     app.launch(
         server_name="0.0.0.0",
