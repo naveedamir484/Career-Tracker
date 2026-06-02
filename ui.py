@@ -33,26 +33,22 @@ body {
     border-radius: 16px !important;
 }
 
-/* Stunning Buttons */
+/* Professional, sleek buttons */
 button, .gr-button {
-    transition: all 0.3s cubic-bezier(0.25, 0.8, 0.25, 1) !important;
-    border-radius: 8px !important;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    font-weight: 600 !important;
+    transition: all 0.2s ease !important;
+    border-radius: 6px !important;
+    font-weight: 500 !important;
 }
 button:hover, .gr-button:hover {
-    transform: translateY(-2px) !important;
-    box-shadow: 0 10px 20px rgba(0, 0, 0, 0.4) !important;
     filter: brightness(1.1) !important;
 }
 
-#run-btn     { background: linear-gradient(135deg, #6366f1, #8b5cf6) !important; color: white !important; border: none !important; box-shadow: 0 4px 15px rgba(99, 102, 241, 0.4) !important;}
-#approve-btn { background: linear-gradient(135deg, #10b981, #059669) !important; color: white !important; border: none !important; box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4) !important;}
-#reject-btn  { background: linear-gradient(135deg, #ef4444, #dc2626) !important; color: white !important; border: none !important; box-shadow: 0 4px 15px rgba(239, 68, 68, 0.4) !important;}
-#init-btn    { background: linear-gradient(135deg, #f59e0b, #d97706) !important; color: white !important; border: none !important; box-shadow: 0 4px 15px rgba(245, 158, 11, 0.4) !important;}
-#save-btn    { background: linear-gradient(135deg, #3b82f6, #2563eb) !important; color: white !important; border: none !important; box-shadow: 0 4px 15px rgba(59, 130, 246, 0.4) !important;}
-#chat-send   { background: linear-gradient(135deg, #6366f1, #8b5cf6) !important; color: white !important; border: none !important; }
+#run-btn     { background: #4f46e5 !important; color: white !important; border: 1px solid #4338ca !important; box-shadow: 0 1px 2px rgba(0,0,0,0.1) !important;}
+#approve-btn { background: #059669 !important; color: white !important; border: 1px solid #047857 !important; box-shadow: 0 1px 2px rgba(0,0,0,0.1) !important;}
+#reject-btn  { background: #dc2626 !important; color: white !important; border: 1px solid #b91c1c !important; box-shadow: 0 1px 2px rgba(0,0,0,0.1) !important;}
+#init-btn    { background: #d97706 !important; color: white !important; border: 1px solid #b45309 !important; box-shadow: 0 1px 2px rgba(0,0,0,0.1) !important;}
+#save-btn    { background: #2563eb !important; color: white !important; border: 1px solid #1d4ed8 !important; box-shadow: 0 1px 2px rgba(0,0,0,0.1) !important;}
+#chat-send   { background: #4f46e5 !important; color: white !important; border: 1px solid #4338ca !important; }
 
 /* Tabs */
 .tab-nav button { 
@@ -259,311 +255,296 @@ with gr.Blocks(title="Career Tracker") as app:
 
             # ── APPROVALS ────────────────────────────────────────────────────
             with gr.Tab("Approvals") as tab_approvals:
-                gr.Markdown("### Review AI-Generated Actions\nApprovals are split into two sections. Click **Refresh** inside each section to load.")
 
-                # ── One-time migration banner ─────────────────────────────────
-                with gr.Row():
-                    reclassify_btn = gr.Button(
-                        "🔀 Reclassify Existing Entries (run once)",
-                        variant="secondary",
-                        scale=3,
-                    )
-                    reclassify_status = gr.Textbox(
-                        value="",
-                        label="Migration Status",
-                        interactive=False,
-                        scale=5,
-                        lines=2,
-                    )
+                # Hidden elements for JS row-click (must be at top, shared)
+                approval_id_input     = gr.Textbox(value="", elem_id="approval-hidden-id",    elem_classes="hidden-textbox")
+                approval_selected_ids = gr.Textbox(value="", elem_id="approval-selected-ids", elem_classes="hidden-textbox")
+                approval_hidden_btn   = gr.Button("Hidden", elem_id="approval-hidden-btn",   elem_classes="hidden-textbox")
+                agent_apply_id_input   = gr.Textbox(value="", elem_id="agent-apply-hidden-id",  elem_classes="hidden-textbox")
+                agent_apply_hidden_btn = gr.Button("Hidden", elem_id="agent-apply-hidden-btn",  elem_classes="hidden-textbox")
 
-                reclassify_btn.click(
-                    reclassify_existing_approvals,
-                    inputs=[],
-                    outputs=[reclassify_status],
-                )
+                # ── Compact header ────────────────────────────────────────
+                gr.HTML("""
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+                    <div>
+                        <span style="font-size:18px;font-weight:700;color:#f1f5f9;">Approvals</span>
+                        <span style="font-size:12px;color:#64748b;margin-left:8px;">Review AI-generated drafts & portal applications</span>
+                    </div>
+                </div>
+                """)
 
+                # ── SECTION 1: Email Drafts ───────────────────────────────
+                gr.HTML("<div style='font-size:14px;font-weight:600;color:#c4b5fd;margin:8px 0 4px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:4px;'>✉️ Email Drafts</div>")
 
-                # ── SECTION 1: Send Mail ──────────────────────────────────────
-                with gr.Accordion("✉️ Send Mail — AI Email Drafts", open=True):
-                    gr.Markdown("Email drafts generated by AI for recruiter replies and invite responses. No email is sent until you approve.")
-
-                    with gr.Row():
+                with gr.Group():
+                    with gr.Row(equal_height=True):
                         sm_draft_filter = gr.Dropdown(
                             ["ALL", "DRAFTED", "AWAITING_DRAFTING"],
-                            value="ALL",
-                            label="Drafting Status",
+                            value="ALL", label="Draft", scale=1, min_width=100,
                         )
                         sm_sent_filter = gr.Dropdown(
-                            ["NOT SENT", "SENT", "ALL"],
-                            value="NOT SENT",
-                            label="Email Sent",
+                            ["ALL", "NOT SENT", "SENT"],
+                            value="ALL", label="Sent", scale=1, min_width=100,
                         )
-                        sm_refresh_btn = gr.Button("🔄 Refresh Send Mail", variant="secondary")
+                        sm_refresh_btn = gr.Button("🔄 Refresh", variant="secondary", scale=1, min_width=80)
+                        interactive_send_btn = gr.Button("⚡ Send Selected", variant="primary", elem_id="run-btn", scale=1, min_width=100)
+                        sm_reject_btn = gr.Button("✖ Reject", variant="stop", elem_id="reject-btn", scale=1, min_width=80)
 
-                    sm_status = gr.Markdown("Click **Refresh Send Mail** to load.")
-                    sm_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click Refresh to load send-mail drafts.</p>")
+                    sm_status = gr.Markdown("*Loading...*")
+                    sm_table  = gr.HTML("<p style='color:#94a3b8;padding:8px;font-size:13px;'>Loading drafts...</p>")
+                approval_detail = gr.HTML(
+                    "<p style='color:#64748b;font-size:12px;padding:4px;'>Click a row to preview</p>"
+                )
 
-                    # Hidden elements for JS row-click
-                    approval_id_input     = gr.Textbox(value="", elem_id="approval-hidden-id",    elem_classes="hidden-textbox")
-                    approval_selected_ids = gr.Textbox(value="", elem_id="approval-selected-ids", elem_classes="hidden-textbox")
-                    approval_hidden_btn   = gr.Button("Hidden", elem_id="approval-hidden-btn",   elem_classes="hidden-textbox")
+                def refresh_sm(draft_f, sent_f):
+                    return load_sent_mail_approvals(draft_f, sent_f)
 
-                    approval_detail = gr.HTML(
-                        "<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row in the table above to preview.</p>"
-                    )
+                sm_refresh_btn.click(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
+                sm_draft_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
+                sm_sent_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
 
-                    with gr.Row():
-                        interactive_send_btn = gr.Button("⚡ Interactive Send Selected", variant="primary", elem_id="run-btn")
-                        sm_reject_btn        = gr.Button("✖ Reject", variant="stop", elem_id="reject-btn")
+                approval_hidden_btn.click(
+                    load_approval_detail_by_id,
+                    inputs=[approval_id_input],
+                    outputs=[approval_detail],
+                )
 
-                    def refresh_sm(draft_f, sent_f):
-                        return load_sent_mail_approvals(draft_f, sent_f)
+                def sm_reject_wrapper(short_id, draft_f, sent_f):
+                    _, msg = reject_action(short_id, "")
+                    html, tmsg = load_sent_mail_approvals(draft_f, sent_f)
+                    return html, f"{msg} | {tmsg}"
 
-                    sm_refresh_btn.click(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
-                    sm_draft_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
-                    sm_sent_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
+                sm_reject_btn.click(
+                    sm_reject_wrapper,
+                    inputs=[approval_id_input, sm_draft_filter, sm_sent_filter],
+                    outputs=[sm_table, sm_status],
+                )
 
-                    approval_hidden_btn.click(
-                        load_approval_detail_by_id,
-                        inputs=[approval_id_input],
-                        outputs=[approval_detail],
-                    )
+                # ── SECTION 2: Portal Applications ────────────────────────
+                gr.HTML("<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>🌐 Portal Applications</div>")
 
-                    def sm_reject_wrapper(short_id, draft_f, sent_f):
-                        _, msg = reject_action(short_id, "")
-                        html, tmsg = load_sent_mail_approvals(draft_f, sent_f)
-                        return html, f"{msg} | {tmsg}"
-
-                    sm_reject_btn.click(
-                        sm_reject_wrapper,
-                        inputs=[approval_id_input, sm_draft_filter, sm_sent_filter],
-                        outputs=[sm_table, sm_status],
-                    )
-
-                # ── SECTION 2: Apply via Portal ───────────────────────────────
-                with gr.Accordion("🌐 Apply via Portal — Manual Link Applications", open=True):
-                    gr.Markdown("Portal job applications (Naukri, LinkedIn, etc). Click the apply link to apply on the portal, then mark it as applied.")
-
-                    with gr.Row():
+                with gr.Group():
+                    with gr.Row(equal_height=True):
                         aa_sent_filter = gr.Dropdown(
-                            ["NOT APPLIED", "APPLIED", "ALL"],
-                            value="NOT APPLIED",
-                            label="Applied Status",
+                            ["ALL", "NOT APPLIED", "APPLIED"],
+                            value="ALL", label="Status", scale=1, min_width=100,
                         )
-                        aa_refresh_btn = gr.Button("🔄 Refresh Portal Apps", variant="secondary")
+                        aa_refresh_btn = gr.Button("🔄 Refresh", variant="secondary", scale=1, min_width=80)
+                        aa_automate_btn = gr.Button("🤖 Automate", variant="primary", scale=1, min_width=100)
+                        aa_reject_btn = gr.Button("✖ Skip", variant="stop", scale=1, min_width=80)
 
-                    aa_status = gr.Markdown("Click **Refresh Portal Apps** to load.")
-                    aa_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click Refresh to load portal applications.</p>")
+                    aa_status = gr.Markdown("*Loading...*")
+                    aa_table  = gr.HTML("<p style='color:#94a3b8;padding:8px;font-size:13px;'>Loading applications...</p>")
+                aa_detail = gr.HTML(
+                    "<p style='color:#64748b;font-size:12px;padding:4px;'>Click a row to see details</p>"
+                )
 
-                    # Hidden elements for JS row-click
-                    agent_apply_id_input   = gr.Textbox(value="", elem_id="agent-apply-hidden-id",  elem_classes="hidden-textbox")
-                    agent_apply_hidden_btn = gr.Button("Hidden", elem_id="agent-apply-hidden-btn",  elem_classes="hidden-textbox")
+                def refresh_aa(sent_f):
+                    return load_agent_apply_approvals(sent_f)
 
-                    aa_detail = gr.HTML(
-                        "<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row to see the full email body and apply link.</p>"
-                    )
+                aa_refresh_btn.click(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_status])
+                aa_sent_filter.change(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_status])
 
-                    with gr.Row():
-                        aa_automate_btn = gr.Button("🤖 Automate Application", variant="primary")
-                        aa_reject_btn       = gr.Button("✖ Reject / Skip", variant="stop")
-
-                    def refresh_aa(sent_f):
-                        return load_agent_apply_approvals(sent_f)
-
-                    aa_refresh_btn.click(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_status])
-                    aa_sent_filter.change(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_status])
-
-                    def load_aa_detail(short_id):
-                        """Show the email body and apply link for an agent_apply entry."""
-                        if not short_id or not short_id.strip():
-                            return "<p style='color:#94a3b8; font-style:italic; padding:12px;'>Click a row to see details.</p>"
-                        sid = short_id.strip().rstrip("...")
-                        try:
-                            db = _get_db()
-                            rows = db.execute(
-                                "SELECT id, payload, status, created_at FROM approval_queue WHERE id LIKE ?",
-                                (f"{sid}%",)
-                            )
-                            if not rows:
-                                return f"<p style='color:#ef4444; padding:12px;'>No entry found for ID '{sid}'.</p>"
-                            r = rows[0]
-                            p = json.loads(r.get("payload", "{}"))
-                            apply_url  = p.get("apply_url") or ""
-                            email_body = p.get("email_body") or ""
-                            email_subj = p.get("email_subject") or "—"
-                            email_from = p.get("email_sender") or "—"
-                            status_val = r.get("status", "")
-                            status_badge = (
-                                "<span style='background:#064e3b;color:#34d399;border:1px solid #047857;"
-                                "padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600;'>✅ Applied</span>"
-                                if status_val == "APPROVED"
-                                else "<span style='background:#172554;color:#93c5fd;border:1px solid #1e40af;"
-                                "padding:3px 10px;border-radius:4px;font-size:12px;font-weight:600;'>⏳ Pending</span>"
-                            )
-                            url_section = (
-                                f"<a href='{_html.escape(apply_url)}' target='_blank' "
-                                f"style='display:inline-block;background:#0ea5e9;color:white;"
-                                f"padding:8px 18px;border-radius:6px;text-decoration:none;"
-                                f"font-weight:600;font-size:14px;margin:8px 0;'>"
-                                f"🔗 Open Apply Link</a>"
-                                if apply_url
-                                else "<p style='color:#64748b;font-style:italic;'>No apply URL found in this email. Check the body below.</p>"
-                            )
-                            body_escaped = _html.escape(email_body)
-                            return f"""
-                            <div style='font-family:inherit;color:#f8fafc;padding:4px;'>
-                              <div style='background:#1e293b;border:1px solid #334155;border-radius:8px;padding:16px;margin-bottom:12px;'>
-                                <div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;'>
-                                  <span style='font-size:14px;font-weight:700;color:#f1f5f9;text-transform:uppercase;letter-spacing:.05em;'>Portal Application</span>
-                                  {status_badge}
-                                </div>
-                                <div style='display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-bottom:14px;'>
-                                  <div><span style='color:#94a3b8;font-size:11px;text-transform:uppercase;display:block;'>From</span>
-                                    <strong style='color:#f8fafc;'>{_html.escape(email_from)}</strong></div>
-                                  <div><span style='color:#94a3b8;font-size:11px;text-transform:uppercase;display:block;'>Subject</span>
-                                    <strong style='color:#f8fafc;'>{_html.escape(email_subj)}</strong></div>
-                                </div>
-                                <div style='margin-bottom:12px;'>{url_section}</div>
-                                <div style='color:#94a3b8;font-size:11px;text-transform:uppercase;margin-bottom:6px;'>Email Body</div>
-                                <div style='background:#0f172a;border:1px solid #334155;border-radius:6px;padding:14px;
-                                            font-family:monospace;font-size:12px;color:#e2e8f0;white-space:pre-wrap;
-                                            word-break:break-word;max-height:300px;overflow-y:auto;line-height:1.6;'>{body_escaped}</div>
-                              </div>
+                def load_aa_detail(short_id):
+                    """Show the email body and apply link for an agent_apply entry."""
+                    if not short_id or not short_id.strip():
+                        return "<p style='color:#64748b;font-size:12px;'>Click a row to see details</p>"
+                    sid = short_id.strip().rstrip("...")
+                    try:
+                        db = _get_db()
+                        rows = db.execute(
+                            "SELECT id, payload, status, created_at FROM approval_queue WHERE id LIKE ?",
+                            (f"{sid}%",)
+                        )
+                        if not rows:
+                            return f"<p style='color:#ef4444;'>No entry found for ID '{sid}'.</p>"
+                        r = rows[0]
+                        p = json.loads(r.get("payload", "{}"))
+                        apply_url  = p.get("apply_url") or ""
+                        email_body = p.get("email_body") or ""
+                        email_subj = p.get("email_subject") or "—"
+                        email_from = p.get("email_sender") or "—"
+                        status_val = r.get("status", "")
+                        status_badge = (
+                            "<span style='background:#064e3b;color:#34d399;border:1px solid #047857;"
+                            "padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;'>✅ Applied</span>"
+                            if status_val == "APPROVED"
+                            else "<span style='background:#172554;color:#93c5fd;border:1px solid #1e40af;"
+                            "padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;'>⏳ Pending</span>"
+                        )
+                        url_section = (
+                            f"<a href='{_html.escape(apply_url)}' target='_blank' "
+                            f"style='display:inline-block;background:linear-gradient(135deg,#0ea5e9,#0284c7);color:white;"
+                            f"padding:6px 14px;border-radius:6px;text-decoration:none;"
+                            f"font-weight:600;font-size:13px;margin:6px 0;'>"
+                            f"🔗 Open Apply Link</a>"
+                            if apply_url
+                            else "<span style='color:#64748b;font-size:12px;'>No apply URL found</span>"
+                        )
+                        body_escaped = _html.escape(email_body)
+                        return f"""
+                        <div style='color:#f8fafc;'>
+                          <div style='background:#1e293b;border:1px solid #334155;border-radius:8px;padding:14px;'>
+                            <div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;'>
+                              <span style='font-size:13px;font-weight:600;color:#f1f5f9;'>{_html.escape(email_subj)}</span>
+                              {status_badge}
                             </div>
-                            """
-                        except Exception as e:
-                            return f"<p style='color:#ef4444; padding:12px;'>Error: {_html.escape(str(e))}</p>"
+                            <div style='font-size:12px;color:#94a3b8;margin-bottom:8px;'>From: {_html.escape(email_from)}</div>
+                            <div style='margin-bottom:10px;'>{url_section}</div>
+                            <div style='background:#0f172a;border:1px solid #334155;border-radius:6px;padding:10px;
+                                        font-family:monospace;font-size:11px;color:#e2e8f0;white-space:pre-wrap;
+                                        word-break:break-word;max-height:250px;overflow-y:auto;line-height:1.5;'>{body_escaped}</div>
+                          </div>
+                        </div>
+                        """
+                    except Exception as e:
+                        return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>"
 
-                    agent_apply_hidden_btn.click(
-                        load_aa_detail,
-                        inputs=[agent_apply_id_input],
-                        outputs=[aa_detail],
-                    )
+                agent_apply_hidden_btn.click(
+                    load_aa_detail,
+                    inputs=[agent_apply_id_input],
+                    outputs=[aa_detail],
+                )
 
-                    def aa_automate_application(history, short_id, sent_f):
-                        import time
-                        history = list(history or [])
-                        if not short_id or not short_id.strip():
-                            history.append({"role": "assistant", "content": "⚠️ Please select a row first."})
+                def aa_automate_application(history, short_id, sent_f):
+                    import time
+                    history = list(history or [])
+                    if not short_id or not short_id.strip():
+                        history.append({"role": "assistant", "content": "⚠️ Please select a row first."})
+                        yield history, str(time.time()), gr.skip(), gr.skip()
+                        return
+
+                    sid = short_id.strip().rstrip("...")
+                    try:
+                        db = _get_db()
+                        rows = db.execute("SELECT id, payload FROM approval_queue WHERE id LIKE ? AND action_type='agent_apply'", (f"{sid}%",))
+                        if not rows:
+                            history.append({"role": "assistant", "content": f"⚠️ No portal application found for ID '{sid}'."})
+                            yield history, str(time.time()), gr.skip(), gr.skip()
+                            return
+                            
+                        full_id = rows[0]["id"]
+                        p = json.loads(rows[0]["payload"] or "{}")
+                        apply_url = p.get("apply_url")
+                        
+                        if not apply_url:
+                            history.append({"role": "assistant", "content": "⚠️ No apply URL found in this entry."})
                             yield history, str(time.time()), gr.skip(), gr.skip()
                             return
 
-                        sid = short_id.strip().rstrip("...")
-                        try:
-                            db = _get_db()
-                            rows = db.execute("SELECT id, payload FROM approval_queue WHERE id LIKE ? AND action_type='agent_apply'", (f"{sid}%",))
-                            if not rows:
-                                history.append({"role": "assistant", "content": f"⚠️ No portal application found for ID '{sid}'."})
-                                yield history, str(time.time()), gr.skip(), gr.skip()
-                                return
+                        from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+                        profile = UserProfileRepository().get_default()
+
+                        log_msg_index = len(history)
+                        history.append({"role": "assistant", "content": f"🤖 **Starting Browser Agent**\n\n```bash\nLaunching browser for {apply_url}...\n```"})
+                        yield history, str(time.time()), gr.skip(), gr.skip()
+
+                        import queue as Q
+                        import threading
+                        from career_tracker.agents.browser_agent import run_apply_agent_sync
+                        
+                        log_q = Q.Queue()
+                        def _log_fn(msg):
+                            log_q.put(msg)
+                            
+                        result_dict = {}
+                        
+                        def _worker():
+                            try:
+                                res = run_apply_agent_sync(apply_url, profile, headless=False, log_fn=_log_fn)
+                                result_dict["res"] = res
+                            except Exception as e:
+                                result_dict["res"] = {"success": False, "error": str(e)}
+                            finally:
+                                log_q.put(None)
                                 
-                            full_id = rows[0]["id"]
-                            p = json.loads(rows[0]["payload"] or "{}")
-                            apply_url = p.get("apply_url")
-                            
-                            if not apply_url:
-                                history.append({"role": "assistant", "content": "⚠️ No apply URL found in this entry."})
-                                yield history, str(time.time()), gr.skip(), gr.skip()
-                                return
-
-                            from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
-                            profile = UserProfileRepository().get_default()
-
-                            log_msg_index = len(history)
-                            history.append({"role": "assistant", "content": f"🤖 **Starting Browser Agent**\n\n```bash\nLaunching browser for {apply_url}...\n```"})
-                            yield history, str(time.time()), gr.skip(), gr.skip()
-
-                            import queue as Q
-                            import threading
-                            from career_tracker.agents.browser_agent import run_apply_agent_sync
-                            
-                            log_q = Q.Queue()
-                            def _log_fn(msg):
-                                log_q.put(msg)
-                                
-                            result_dict = {}
-                            
-                            def _worker():
-                                try:
-                                    res = run_apply_agent_sync(apply_url, profile, headless=False, log_fn=_log_fn)
-                                    result_dict["res"] = res
-                                except Exception as e:
-                                    result_dict["res"] = {"success": False, "error": str(e)}
-                                finally:
-                                    log_q.put(None)
-                                    
-                            t = threading.Thread(target=_worker, daemon=True)
-                            t.start()
-                            
-                            lines = []
+                        t = threading.Thread(target=_worker, daemon=True)
+                        t.start()
+                        
+                        lines = []
+                        while True:
+                            new_msgs = False
                             while True:
-                                new_msgs = False
-                                while True:
-                                    try:
-                                        msg = log_q.get(timeout=0.1 if not new_msgs else 0)
-                                    except Q.Empty:
-                                        break
-                                        
-                                    if msg is None:
-                                        res = result_dict.get("res", {})
-                                        
-                                        # Handle special login required case
-                                        if res.get("success") and "USER_LOGIN_REQUIRED" in str(res.get("final_result", "")):
-                                            history[log_msg_index] = {
-                                                "role": "assistant", 
-                                                "content": f"⚠️ **Login Required**\n\nThe browser agent hit a login page. Please log into the portal in the new window that opened. Once you're logged in, close the window and click **🤖 Automate Application** again!"
-                                            }
-                                            yield history, gr.skip(), gr.skip(), gr.skip()
-                                            return
-                                            
-                                        if res.get("success"):
-                                            now = datetime.utcnow().isoformat()
-                                            db.execute_write("UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?", (now, full_id))
-                                            _get_event_repo().log("portal_applied", "approval", full_id, {"via": "browser_agent"})
-                                            
-                                            history[log_msg_index] = {
-                                                "role": "assistant", 
-                                                "content": f"🤖 **Browser Agent Finished**\n\n```bash\n" + "\\n".join(lines) + f"\n```\n\n✅ **Application successfully submitted!**\n\nResult:\n```\n{res.get('final_result')}\n```"
-                                            }
-                                            html, tmsg = load_agent_apply_approvals(sent_f)
-                                            yield history, gr.skip(), html, f"✅ Automate complete! {tmsg}"
-                                        else:
-                                            history[log_msg_index] = {
-                                                "role": "assistant", 
-                                                "content": f"🤖 **Browser Agent Failed**\n\n```bash\n" + "\\n".join(lines) + f"\n```\n\n❌ **Error:**\n```\n{res.get('error')}\n```"
-                                            }
-                                            yield history, gr.skip(), gr.skip(), gr.skip()
+                                try:
+                                    msg = log_q.get(timeout=0.1 if not new_msgs else 0)
+                                except Q.Empty:
+                                    break
+                                    
+                                if msg is None:
+                                    res = result_dict.get("res", {})
+                                    
+                                    if res.get("success") and "USER_LOGIN_REQUIRED" in str(res.get("final_result", "")):
+                                        history[log_msg_index] = {
+                                            "role": "assistant", 
+                                            "content": f"⚠️ **Login Required**\n\nPlease log into the portal, then click **🤖 Automate** again!"
+                                        }
+                                        yield history, gr.skip(), gr.skip(), gr.skip()
                                         return
                                         
-                                    lines.append(msg)
-                                    new_msgs = True
+                                    if res.get("success"):
+                                        now = datetime.utcnow().isoformat()
+                                        db.execute_write("UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?", (now, full_id))
+                                        _get_event_repo().log("portal_applied", "approval", full_id, {"via": "browser_agent"})
+                                        
+                                        history[log_msg_index] = {
+                                            "role": "assistant", 
+                                            "content": f"🤖 **Browser Agent Finished**\n\n```bash\n" + "\\n".join(lines) + f"\n```\n\n✅ **Application submitted!**"
+                                        }
+                                        html, tmsg = load_agent_apply_approvals(sent_f)
+                                        yield history, gr.skip(), html, f"✅ Done! {tmsg}"
+                                    else:
+                                        history[log_msg_index] = {
+                                            "role": "assistant", 
+                                            "content": f"🤖 **Browser Agent Failed**\n\n```bash\n" + "\\n".join(lines) + f"\n```\n\n❌ **Error:** {res.get('error')}"
+                                        }
+                                        yield history, gr.skip(), gr.skip(), gr.skip()
+                                    return
                                     
-                                if new_msgs:
-                                    history[log_msg_index] = {
-                                        "role": "assistant",
-                                        "content": f"🤖 **Running Browser Agent...**\n\n```bash\n" + "\\n".join(lines) + "\n```"
-                                    }
-                                    yield history, gr.skip(), gr.skip(), gr.skip()
-                                    
-                                if not t.is_alive() and log_q.empty():
-                                    break
+                                lines.append(msg)
+                                new_msgs = True
+                                
+                            if new_msgs:
+                                history[log_msg_index] = {
+                                    "role": "assistant",
+                                    "content": f"🤖 **Running Browser Agent...**\n\n```bash\n" + "\\n".join(lines) + "\n```"
+                                }
+                                yield history, gr.skip(), gr.skip(), gr.skip()
+                                
+                            if not t.is_alive() and log_q.empty():
+                                break
 
-                        except Exception as e:
-                            history.append({"role": "assistant", "content": f"❌ Error: {e}"})
-                            yield history, str(time.time()), gr.skip(), gr.skip()
+                    except Exception as e:
+                        history.append({"role": "assistant", "content": f"❌ Error: {e}"})
+                        yield history, str(time.time()), gr.skip(), gr.skip()
 
-                    def aa_reject_wrapper(short_id, sent_f):
-                        _, msg = reject_action(short_id, "Skipped via portal tab")
-                        html, tmsg = load_agent_apply_approvals(sent_f)
-                        return html, f"{msg} | {tmsg}"
+                def aa_reject_wrapper(short_id, sent_f):
+                    _, msg = reject_action(short_id, "Skipped via portal tab")
+                    html, tmsg = load_agent_apply_approvals(sent_f)
+                    return html, f"{msg} | {tmsg}"
 
-                    aa_reject_btn.click(
-                        aa_reject_wrapper,
-                        inputs=[agent_apply_id_input, aa_sent_filter],
-                        outputs=[aa_table, aa_status],
-                    )
+                aa_reject_btn.click(
+                    aa_reject_wrapper,
+                    inputs=[agent_apply_id_input, aa_sent_filter],
+                    outputs=[aa_table, aa_status],
+                )
 
-                # No tab.select() — data loads only on Refresh button click
+                # Auto-load both sections on tab select
+                def on_approvals_tab_select():
+                    sm_html, sm_msg = load_sent_mail_approvals("ALL", "ALL")
+                    aa_html, aa_msg = load_agent_apply_approvals("ALL")
+                    return sm_html, sm_msg, aa_html, aa_msg
+
+                tab_approvals.select(
+                    on_approvals_tab_select,
+                    outputs=[sm_table, sm_status, aa_table, aa_status]
+                )
+
+                # Migration button tucked away at the bottom
+                with gr.Accordion("⚙️ Data Migration", open=False):
+                    with gr.Row():
+                        reclassify_btn = gr.Button("🔀 Reclassify Entries", variant="secondary", size="sm", scale=1)
+                        reclassify_status = gr.Textbox(value="", label="Status", interactive=False, scale=3, lines=1)
+                    reclassify_btn.click(reclassify_existing_approvals, inputs=[], outputs=[reclassify_status])
 
 
 
