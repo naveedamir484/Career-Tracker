@@ -43,7 +43,7 @@ def _build_apply_prompt(apply_url: str, user_profile: dict) -> str:
 
 Follow these rules:
 1. Navigate to the URL and find the application form.
-2. If you hit a login wall (e.g., LinkedIn login page, Naukri login), do NOT attempt to type credentials. Instead, STOP immediately and return exactly this string: "USER_LOGIN_REQUIRED".
+2. If you hit a login wall (e.g., LinkedIn login page, Naukri login), do NOT attempt to type credentials. Instead, STOP immediately and use the `done` action to return exactly this string: "USER_LOGIN_REQUIRED".
 3. Fill out all required fields accurately using the Candidate Profile below.
 4. For fields like "Years of Experience" or specific skills, deduce the best answer from the Resume Text if provided, otherwise leave it blank or select a reasonable default if it's a dropdown.
 5. If there's an option to upload a resume file instead of pasting text, you CANNOT do this right now. If it forces a file upload and there is no text area fallback, you must stop and report failure.
@@ -59,7 +59,7 @@ Follow these rules:
 """
 
 
-async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bool = False, log_fn=None) -> dict:
+async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bool = False, log_fn=None, app_id: str = None) -> dict:
     """Run the browser agent asynchronously."""
     if not _BROWSER_USE_AVAILABLE:
         msg = "browser-use package is not installed. Please install it using `pip install browser-use playwright` and `playwright install`."
@@ -90,21 +90,36 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
 
     llm = ChatOpenAI(model=llm_model)
 
-    # Connect to the user's already running Chrome instance via CDP
-    # This requires the user to start Chrome with --remote-debugging-port=9222
+    # Connect using a dedicated AI Agent Profile. This is 100% seamless and doesn't
+    # require the user to kill their main browser. The first time it runs, they just
+    # log in to LinkedIn on the new window, and it remembers forever.
     try:
+        from browser_use.browser.profile import BrowserProfile
+        profile_path = os.path.abspath(os.path.join(os.getcwd(), "ai_agent_state.json"))
+        
+        # Use storage_state instead of user_data_dir. browser-use copies user_data_dir to a temp folder 
+        # and destroys it, but storage_state perfectly persists cookies to this JSON file.
+        browser_profile = BrowserProfile(storage_state=profile_path)
+        
+        # Try to use standard Chrome instead of downloading Chromium
+        chrome_paths = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")
+        ]
+        
+        exec_path = None
+        for p in chrome_paths:
+            if os.path.exists(p):
+                exec_path = p
+                break
+                
         browser = Browser(
-            cdp_url="http://localhost:9222"
+            browser_profile=browser_profile,
+            executable_path=exec_path
         )
     except Exception as e:
-        msg = (
-            "Could not connect to your main browser. \n\n"
-            "To use your existing logins, you MUST start Chrome with remote debugging enabled. \n"
-            "1. Close ALL running Chrome windows.\n"
-            "2. Open your terminal or run dialog (Win+R) and run:\n"
-            '   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=9222\n'
-            "3. Try Automating again!"
-        )
+        msg = f"Failed to initialize AI browser profile: {e}"
         if log_fn:
             log_fn(f"[ERROR] {msg}")
         return {"success": False, "error": msg}
@@ -127,7 +142,6 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
         result = await agent.run()
         
         # Check if the final step has an extracted result or indicates success
-        # The history object is a list of AgentHistory elements. The last one usually has the final state.
         final_result_text = "Task finished."
         if result.history and len(result.history) > 0:
             last_step = result.history[-1]
@@ -136,30 +150,44 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
             
         if log_fn:
             log_fn(f"✅ Agent completed successfully.\nFinal output: {final_result_text}")
+        
+        if result.is_successful() or "USER_LOGIN_REQUIRED" in final_result_text:
+            if app_id and result.is_successful():
+                try:
+                    screenshot_dir = os.path.abspath(os.path.join(os.getcwd(), "data", "screenshots"))
+                    os.makedirs(screenshot_dir, exist_ok=True)
+                    screenshot_path = os.path.join(screenshot_dir, f"{app_id}.png")
+                    
+                    b64_screenshot = None
+                    if result.history and len(result.history) > 0:
+                        b64_screenshot = result.history[-1].state.get_screenshot()
+                        
+                    if b64_screenshot:
+                        import base64
+                        if log_fn: log_fn(f"📸 Saving final screenshot to {screenshot_path}")
+                        with open(screenshot_path, "wb") as f:
+                            f.write(base64.b64decode(b64_screenshot))
+                    else:
+                        if log_fn: log_fn(f"⚠️ No screenshot found in agent history.")
+                except Exception as e:
+                    if log_fn: log_fn(f"⚠️ Failed to save screenshot: {e}")
             
+            return {
+                "success": True,
+                "final_result": final_result_text,
+                "steps_taken": len(result.history) if result.history else 0
+            }
+        
         return {
-            "success": True,
+            "success": False,
             "final_result": final_result_text,
+            "error": "Agent finished without success",
             "steps_taken": len(result.history) if result.history else 0
         }
         
     except Exception as e:
         err_msg = str(e)
         logger.error("browser_agent.error", error=err_msg)
-        
-        # If Playwright failed to connect to localhost:9222, it throws "All connection attempts failed"
-        if "All connection attempts failed" in err_msg:
-            msg = (
-                "Could not connect to your main browser. \n\n"
-                "To use your existing logins, you MUST start Chrome with remote debugging enabled. \n"
-                "1. Close ALL running Chrome windows.\n"
-                "2. Open your terminal or run dialog (Win+R) and run:\n"
-                '   "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe" --remote-debugging-port=9222\n'
-                "3. Try Automating again!"
-            )
-            if log_fn:
-                log_fn(f"[ERROR] {msg}")
-            return {"success": False, "error": msg}
 
         if log_fn:
             log_fn(f"❌ Agent execution failed: {err_msg}")
@@ -170,6 +198,6 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
         }
 
 
-def run_apply_agent_sync(apply_url: str, user_profile: dict, headless: bool = False, log_fn=None) -> dict:
+def run_apply_agent_sync(apply_url: str, user_profile: dict, headless: bool = False, log_fn=None, app_id: str = None) -> dict:
     """Synchronous wrapper for the browser agent."""
-    return asyncio.run(run_apply_agent_async(apply_url, user_profile, headless, log_fn))
+    return asyncio.run(run_apply_agent_async(apply_url, user_profile, headless, log_fn, app_id=app_id))

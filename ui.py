@@ -530,7 +530,7 @@ with gr.Blocks(title="Career Tracker") as app:
                         
                         def _worker():
                             try:
-                                res = run_apply_agent_sync(apply_url, profile, headless=False, log_fn=_log_fn)
+                                res = run_apply_agent_sync(apply_url, profile, headless=False, log_fn=_log_fn, app_id=full_id)
                                 result_dict["res"] = res
                             except Exception as e:
                                 result_dict["res"] = {"success": False, "error": str(e)}

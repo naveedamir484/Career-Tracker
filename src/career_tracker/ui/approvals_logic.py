@@ -562,6 +562,7 @@ def load_agent_apply_approvals(sent_filter: str = "NOT SENT"):
     The apply_url is rendered as a clickable anchor in the table.
     Returns (html_str, status_msg).
     """
+    import os
     try:
         db = _get_db()
         base_where = "action_type = 'agent_apply'"
@@ -574,28 +575,24 @@ def load_agent_apply_approvals(sent_filter: str = "NOT SENT"):
             where = base_where
 
         rows = db.execute(
-            f"SELECT id, action_type, status, related_email_id, created_at, payload FROM approval_queue "
+            f"SELECT * FROM approval_queue "
             f"WHERE {where} ORDER BY created_at DESC"
         )
-
-        if not rows:
-            return (
-                "<p style='color:#94a3b8;padding:12px;'>No portal applications found.</p>",
-                "No portal applications found.",
-            )
-
+        
         table_rows = []
         row_ids = []
-        apply_urls = []  # parallel list to inject clickable links later
+        apply_urls = []
+        screenshots = []
 
         for r in rows:
+            full_id = r["id"]
             payload = r.get("payload", "{}")
             try:
                 p = json.loads(payload) if isinstance(payload, str) else payload
             except Exception:
                 p = {}
 
-            short_id = r["id"][:8]
+            short_id = full_id[:8]
             status_str = "✅ Applied" if r["status"] == "APPROVED" else "⏳ Pending"
             sender = p.get("email_sender") or "—"
             subject = p.get("email_subject") or p.get("classification", {}).get("category", "—")
@@ -611,8 +608,17 @@ def load_agent_apply_approvals(sent_filter: str = "NOT SENT"):
                 body_preview,
                 _format_ist(r["created_at"]),
             ])
-            row_ids.append(r["id"][:8])
+            row_ids.append(full_id)
             apply_urls.append(apply_url)
+            
+            # Check for screenshot
+            screenshot_path = os.path.abspath(os.path.join(os.getcwd(), "data", "screenshots", f"{full_id}.png"))
+            if os.path.exists(screenshot_path):
+                # Ensure path works for Gradio file endpoint (use forward slashes)
+                gradio_path = screenshot_path.replace('\\', '/')
+                screenshots.append(gradio_path)
+            else:
+                screenshots.append(None)
 
         if not table_rows:
             return (
@@ -622,10 +628,11 @@ def load_agent_apply_approvals(sent_filter: str = "NOT SENT"):
 
         # Build custom table with clickable Apply URL column (column index 4)
         html_str = _build_agent_apply_table(
-            ["ID", "Status", "From", "Subject", "Apply Link", "Body Preview", "Created"],
+            ["ID", "Status", "From", "Subject", "Apply Link", "Preview", "Body Preview", "Created"],
             table_rows,
             row_ids=row_ids,
             apply_urls=apply_urls,
+            screenshots=screenshots,
         )
         return html_str, f"{len(table_rows)} portal application(s) found"
     except Exception as e:
@@ -638,6 +645,7 @@ def _build_agent_apply_table(
     rows: list,
     row_ids: list,
     apply_urls: list,
+    screenshots: list,
 ) -> str:
     """Like _build_html_table but renders the Apply Link column as a real <a href>."""
     if not rows:
@@ -713,6 +721,42 @@ def _build_agent_apply_table(
                     cell_html = '<span style="color:#64748b;font-size:12px;">No URL found</span>'
                 lines.append(
                     f'<td style="padding:6px 10px;border-bottom:1px solid #334155;">{cell_html}</td>'
+                )
+                
+                # Add the Preview column right after Apply Link
+                screenshot_url = screenshots[i] if i < len(screenshots) else None
+                if screenshot_url:
+                    # Using raw JS to update the global modal wrapper's inner HTML and show it.
+                    # We inject an image tag pointing to Gradio's /file endpoint.
+                    modal_title = "Screenshot Preview"
+                    inner_img = f"<img src='/file={screenshot_url}' style='max-width:100%;max-height:80vh;object-fit:contain;border-radius:4px;'/>"
+                    
+                    # We can use the existing global-modal-overlay
+                    # Use backticks for the innerHTML to avoid breaking the onclick double-quotes
+                    js_onclick = (
+                        "event.stopPropagation();"
+                        "const overlay = document.getElementById('global-modal-overlay');"
+                        "if(overlay) {"
+                        "   const titleEl = overlay.querySelector('.modal-title');"
+                        "   const bodyEl = overlay.querySelector('.modal-body');"
+                        "   if(titleEl) titleEl.innerHTML = 'Screenshot Preview';"
+                        f"  if(bodyEl) bodyEl.innerHTML = `{inner_img}`;"
+                        "   overlay.style.display = 'flex';"
+                        "}"
+                    )
+                    # Convert any accidental double quotes inside js_onclick to single quotes just to be completely safe
+                    js_onclick = js_onclick.replace('"', "'")
+                    
+                    preview_html = (
+                        f'<button onclick="{js_onclick}" '
+                        f'style="background:#38bdf8;color:#0f172a;border:none;padding:2px 8px;border-radius:4px;font-size:12px;cursor:pointer;">'
+                        f'🖼️ View</button>'
+                    )
+                else:
+                    preview_html = '<span style="color:#64748b;font-size:12px;">None</span>'
+                    
+                lines.append(
+                    f'<td style="padding:6px 10px;border-bottom:1px solid #334155;text-align:center;">{preview_html}</td>'
                 )
             else:
                 lines.append(
