@@ -267,9 +267,9 @@ with gr.Blocks(title="Career Tracker") as app:
                 email_id_input = gr.Textbox(value="", elem_id="email-hidden-id", elem_classes="hidden-textbox")
                 email_hidden_btn = gr.Button("Hidden", elem_id="email-hidden-btn", elem_classes="hidden-textbox")
                 
-                with gr.Row():
-                    manual_status_dropdown = gr.Dropdown(choices=["PRE-PROCESSED", "APPROVED", "REJECTED"], value="PRE-PROCESSED", label="Manually Change Selected Email Status", scale=3)
-                    update_status_btn = gr.Button("✏️ Update Status", scale=1, variant="secondary")
+                # Hidden elements for inline row status updates
+                manual_status_hidden_dropdown = gr.Textbox(value="", elem_id="manual-status-hidden-dropdown", elem_classes="hidden-textbox")
+                email_inline_update_btn = gr.Button("Hidden Update", elem_id="email-inline-update-btn", elem_classes="hidden-textbox")
 
                 def refresh_emails(status, lim):
                     html, msg = load_emails(status, int(lim))
@@ -319,9 +319,9 @@ with gr.Blocks(title="Career Tracker") as app:
                         html, msg = load_emails(status_f, int(lim))
                         return html, f"Error updating status: {e}. " + msg
 
-                update_status_btn.click(
+                email_inline_update_btn.click(
                     manually_update_email_status,
-                    inputs=[email_id_input, manual_status_dropdown, inbox_status_filter, email_limit],
+                    inputs=[email_id_input, manual_status_hidden_dropdown, inbox_status_filter, email_limit],
                     outputs=[emails_table, emails_status]
                 )
 
@@ -329,7 +329,7 @@ with gr.Blocks(title="Career Tracker") as app:
                 email_hidden_btn.click(
                     load_email_detail_by_id,
                     inputs=[email_id_input],
-                    outputs=[global_preview_modal, manual_status_dropdown]
+                    outputs=[global_preview_modal, manual_status_hidden_dropdown]
                 )
 
             # ── APPROVALS ────────────────────────────────────────────────────
@@ -342,15 +342,11 @@ with gr.Blocks(title="Career Tracker") as app:
                 agent_apply_id_input   = gr.Textbox(value="", elem_id="agent-apply-hidden-id",  elem_classes="hidden-textbox")
                 agent_apply_hidden_btn = gr.Button("Hidden", elem_id="agent-apply-hidden-btn",  elem_classes="hidden-textbox")
 
-                # ── Compact header ────────────────────────────────────────
-                gr.HTML("""
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
-                    <div>
-                        <span style="font-size:18px;font-weight:700;color:#f1f5f9;">Approvals</span>
-                        <span style="font-size:12px;color:#64748b;margin-left:8px;">Review AI-generated drafts & portal applications</span>
-                    </div>
-                </div>
-                """)
+                # ── Concise Migration Top Row ────────────────────────────────────────
+                with gr.Row(equal_height=True):
+                    reclassify_btn = gr.Button("⚙️ Migrate Data", variant="secondary", size="sm", scale=1)
+                    reclassify_status = gr.Textbox(value="", show_label=False, interactive=False, scale=6, container=False)
+                reclassify_btn.click(reclassify_existing_approvals, inputs=[], outputs=[reclassify_status])
 
                 # ── SECTION 1: Email Drafts ───────────────────────────────
                 sm_heading = gr.HTML("<div style='font-size:14px;font-weight:600;color:#c4b5fd;margin:8px 0 4px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:4px;'>✉️ Email Drafts: <span style='font-weight:normal;color:#a78bfa;'>Loading...</span></div>")
@@ -627,12 +623,7 @@ with gr.Blocks(title="Career Tracker") as app:
                     outputs=[sm_table, sm_heading, aa_table, aa_heading]
                 )
 
-                # Migration button tucked away at the bottom
-                with gr.Accordion("⚙️ Data Migration", open=False):
-                    with gr.Row():
-                        reclassify_btn = gr.Button("🔀 Reclassify Entries", variant="secondary", size="sm", scale=1)
-                        reclassify_status = gr.Textbox(value="", label="Status", interactive=False, scale=3, lines=1)
-                    reclassify_btn.click(reclassify_existing_approvals, inputs=[], outputs=[reclassify_status])
+
 
 
 

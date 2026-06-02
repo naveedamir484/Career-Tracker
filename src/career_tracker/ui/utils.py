@@ -14,6 +14,7 @@ import sys
 import threading
 import time
 from datetime import datetime, timezone
+from typing import Any
 try:
     from zoneinfo import ZoneInfo
 except ImportError:
@@ -107,7 +108,7 @@ def _days_old(date_str) -> float:
         return 0.0
 
 
-def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[str] | None = None, target_elem_id: str | None = None, checkboxes: bool = False) -> str:
+def _build_html_table(headers: list[str], rows: list[list[Any]], row_ids: list[Any] = None, target_elem_id: str = None, checkboxes: bool = False, raw_html_cols: list[int] = None) -> str:
     """Build a styled HTML table string from headers and rows.
     
     If row_ids and target_elem_id are provided, rows become clickable.
@@ -118,6 +119,8 @@ def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[s
         return "<p style='color:#94a3b8; padding:12px;'>No data to display.</p>"
 
     clickable = row_ids is not None and target_elem_id is not None
+    if raw_html_cols is None:
+        raw_html_cols = []
 
     lines = [
         '<div style="max-height:420px; overflow:auto; border:1px solid #334155; border-radius:8px;">',
@@ -165,8 +168,9 @@ def _build_html_table(headers: list[str], rows: list[list[str]], row_ids: list[s
             rid = _html.escape(str(row_ids[i]))
             lines.append('<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;width:30px;text-align:center;"><input type="checkbox" class="approval-row-checkbox" value="' + rid + '" onclick="event.stopPropagation(); (function(){ var checked = Array.from(document.querySelectorAll(\'.approval-row-checkbox:checked\')).map(cb => cb.value); var el = document.querySelector(\'#approval-selected-ids textarea, #approval-selected-ids input\'); if(el) { el.value = checked.join(\',\'); el.dispatchEvent(new Event(\'input\', {bubbles: true})); el.dispatchEvent(new Event(\'change\', {bubbles: true})); } })();" style="cursor:pointer;" /></td>')
             
-        for cell in row:
-            lines.append(f'<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{_html.escape(str(cell))}</td>')
+        for j, cell in enumerate(row):
+            cell_content = str(cell) if raw_html_cols and j in raw_html_cols else _html.escape(str(cell))
+            lines.append(f'<td style="padding:6px 10px;color:#cbd5e1;border-bottom:1px solid #334155;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{cell_content}</td>')
         lines.append('</tr>')
 
     lines.append('</tbody></table></div>')

@@ -83,17 +83,34 @@ def load_emails(status_filter: str = "ALL", limit: int = 50):
             status = r.get("status") or "PRE-PROCESSED"
             category = r.get("category") or "—"
 
+            status_opts = ["PRE-PROCESSED", "APPROVED", "REJECTED"]
+            options_html = "".join([f'<option value="{opt}" {"selected" if status == opt else ""}>{opt}</option>' for opt in status_opts])
+            
+            # The JS uses standard hidden Gradio textbox interaction trick to trigger Python
+            select_html = f"""<select onclick="event.stopPropagation()" onchange="
+                var hid = document.querySelector('#email-hidden-id input, #email-hidden-id textarea');
+                var stat = document.querySelector('#manual-status-hidden-dropdown input, #manual-status-hidden-dropdown textarea');
+                if(hid && stat) {{
+                    hid.value = '{full_id}'; hid.dispatchEvent(new Event('input', {{bubbles:true}}));
+                    stat.value = this.value; stat.dispatchEvent(new Event('input', {{bubbles:true}}));
+                    var btn = document.getElementById('email-inline-update-btn');
+                    if(btn) btn.click();
+                }}
+            " style="background:#0f172a; color:#e2e8f0; border:1px solid #334155; border-radius:4px; padding:2px 4px; font-size:11px; cursor:pointer; font-weight:600;">
+                {options_html}
+            </select>"""
+
             table_rows.append([
                 _format_ist(r.get("date") or ""),
                 r.get("sender", "—")[:40],
                 r.get("subject", "—")[:60],
                 category,
                 f"{(r.get('classification_confidence') or 0):.0%}",
-                status,
+                select_html,
             ])
             row_ids.append(full_id)
 
-        html = _build_html_table(["Date", "From", "Subject", "Classification", "Confidence", "Status"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id")
+        html = _build_html_table(["Date", "From", "Subject", "Classification", "Confidence", "Status"], table_rows, row_ids=row_ids, target_elem_id="email-hidden-id", raw_html_cols=[5])
         return html, f"{len(table_rows)} email(s)"
     except Exception as e:
         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>", f"Error: {e}"
