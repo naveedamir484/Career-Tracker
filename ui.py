@@ -230,38 +230,34 @@ with gr.Blocks(title="Career Tracker") as app:
 
             # ── INBOX ──────────────────────────────────────────────────────────────
             with gr.Tab("Inbox") as tab_emails:
-                gr.Markdown("### Inbox (Processed Emails)")
+                # ── Concise Migration Top Row ────────────────────────────────────────
+                with gr.Row(equal_height=True):
+                    fix_status_btn = gr.Button("🔀 Fix Old Emails (Run Once)", variant="secondary", size="sm", scale=1)
+                    fix_status_status = gr.Textbox(value="", show_label=False, interactive=False, scale=6, container=False)
+                fix_status_btn.click(fix_old_emails_status, inputs=[], outputs=[fix_status_status])
 
-                # ── One-time migration banner ─────────────────────────────────
-                with gr.Row():
-                    fix_status_btn = gr.Button(
-                        "🔀 Fix Old Emails Status (run once)",
-                        variant="secondary",
-                        scale=3,
-                    )
-                    fix_status_status = gr.Textbox(
-                        value="",
-                        label="Migration Status",
-                        interactive=False,
-                        scale=5,
-                        lines=1,
-                    )
+                # ── SECTION 1: Emails ───────────────────────────────
+                emails_heading = gr.HTML("<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>Loading...</span></div>")
 
-                fix_status_btn.click(
-                    fix_old_emails_status,
-                    inputs=[],
-                    outputs=[fix_status_status],
-                )
+                with gr.Group():
+                    with gr.Row(equal_height=True):
+                        inbox_status_filter = gr.Dropdown(
+                            ["ALL", "REJECTED", "PRE-PROCESSED", "APPROVED"], 
+                            value="ALL", label="Status:", scale=2,
+                            elem_classes="inline-dropdown", container=False
+                        )
+                        email_limit = gr.Dropdown(
+                            [10, 20, 50, 100, 200], value=50, label="Limit:", scale=1,
+                            elem_classes="inline-dropdown", container=False
+                        )
+                        lookback_slider = gr.Dropdown(
+                            [1, 6, 12, 24, 48, 168, 720], value=24, label="Hours:", scale=1,
+                            elem_classes="inline-dropdown", container=False
+                        )
+                        refresh_email_btn = gr.Button("🔄 Sync & Refresh", variant="secondary", scale=1)
+                        run_workflow_btn = gr.Button("🚀 Run Workflow", elem_id="run-btn", variant="primary", scale=2)
 
-                with gr.Row():
-                    inbox_status_filter = gr.Dropdown(choices=["ALL", "REJECTED", "PRE-PROCESSED", "APPROVED"], value="ALL", label="Filter by Status", scale=1)
-                    email_limit = gr.Slider(minimum=10, maximum=200, value=50, step=10, label="Max rows", scale=1)
-                    lookback_slider = gr.Slider(minimum=1, maximum=720, value=24, step=1, label="Lookback Hours", scale=1)
-                    refresh_email_btn = gr.Button("Sync & Refresh", scale=1)
-                    run_workflow_btn = gr.Button("🚀 Run Workflow", elem_id="run-btn", scale=1)
-
-                emails_status = gr.Markdown("Loading...")
-                emails_table  = gr.HTML("<p style='color:#94a3b8;padding:12px;'>Click this tab or Refresh to load.</p>")
+                    emails_table = gr.HTML("<p style='color:#94a3b8;padding:8px;font-size:13px;'>Loading emails...</p>")
 
                 # Hidden textbox and button that receive the clicked row ID via JS
                 email_id_input = gr.Textbox(value="", elem_id="email-hidden-id", elem_classes="hidden-textbox")
@@ -273,21 +269,24 @@ with gr.Blocks(title="Career Tracker") as app:
 
                 def refresh_emails(status, lim):
                     html, msg = load_emails(status, int(lim))
-                    return html, msg
+                    heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>{msg}</span></div>"
+                    return html, heading
                     
                 def sync_emails(status, lim, lookback):
                     html, msg = sync_and_load_emails(status, int(lim), lookback_hours=int(lookback))
-                    return html, msg
+                    heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>{msg}</span></div>"
+                    return html, heading
 
-                refresh_email_btn.click(sync_emails, inputs=[inbox_status_filter, email_limit, lookback_slider], outputs=[emails_table, emails_status])
-                inbox_status_filter.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_status])
-                email_limit.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_status])
+                refresh_email_btn.click(sync_emails, inputs=[inbox_status_filter, email_limit, lookback_slider], outputs=[emails_table, emails_heading])
+                inbox_status_filter.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_heading])
+                email_limit.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_heading])
 
                 def on_emails_tab_select():
                     html, msg = load_emails("ALL")
-                    return html, msg, "ALL"
+                    heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>{msg}</span></div>"
+                    return html, heading, "ALL"
 
-                tab_emails.select(on_emails_tab_select, outputs=[emails_table, emails_status, inbox_status_filter])
+                tab_emails.select(on_emails_tab_select, outputs=[emails_table, emails_heading, inbox_status_filter])
 
                 def manually_update_email_status(email_id, new_status, status_f, lim):
                     if not email_id or not email_id.strip():
@@ -314,15 +313,17 @@ with gr.Blocks(title="Career Tracker") as app:
                                 )
                                 
                         html, msg = load_emails(status_f, int(lim))
-                        return html, f"Status manually updated to '{new_status}'! " + msg
+                        heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>Status manually updated to '{new_status}'! {msg}</span></div>"
+                        return html, heading
                     except Exception as e:
                         html, msg = load_emails(status_f, int(lim))
-                        return html, f"Error updating status: {e}. " + msg
+                        heading = f"<div style='font-size:14px;font-weight:600;color:#ef4444;margin:16px 0 4px;border-bottom:1px solid rgba(239,68,68,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#f87171;'>Error updating status: {e}. {msg}</span></div>"
+                        return html, heading
 
                 email_inline_update_btn.click(
                     manually_update_email_status,
                     inputs=[email_id_input, manual_status_hidden_dropdown, inbox_status_filter, email_limit],
-                    outputs=[emails_table, emails_status]
+                    outputs=[emails_table, emails_heading]
                 )
 
                 # Use the hidden button click as the primary trigger since Textbox programmatic changes can be ignored
@@ -1408,7 +1409,7 @@ with gr.Blocks(title="Career Tracker") as app:
         run_workflow_btn.click(
             run_workflow_from_inbox,
             inputs=[chatbot, inbox_status_filter, email_limit],
-            outputs=[chatbot, open_chat_trigger, emails_table, emails_status]
+            outputs=[chatbot, open_chat_trigger, emails_table, emails_heading]
         )
 
         # Wire Interactive Send Selected button in Approvals to session starter

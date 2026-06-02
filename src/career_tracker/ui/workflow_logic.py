@@ -192,10 +192,12 @@ def run_workflow_from_inbox(history: list, status_filter: str = "ALL", limit: in
                     # Try to fetch fresh emails automatically
                     try:
                         html, status = load_emails(status_filter, int(limit))
+                        heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>{status}</span></div>"
                     except Exception as e:
                         html, status = f"<p style='color:red;'>Error reloading emails: {e}</p>", f"Error: {e}"
+                        heading = f"<div style='font-size:14px;font-weight:600;color:#ef4444;margin:16px 0 4px;border-bottom:1px solid rgba(239,68,68,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#f87171;'>{status}</span></div>"
                         
-                    yield history, gr.skip(), html, status
+                    yield history, gr.skip(), html, heading
                     return
                 
                 lines.append(msg)
