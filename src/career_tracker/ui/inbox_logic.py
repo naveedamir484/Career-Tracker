@@ -147,7 +147,6 @@ def load_email_detail_by_id(selected_val: str):
         html_str = f"""
         <!-- ts={unique_ts} -->
         <div style="padding: 16px; border: 1px solid var(--border-color-primary, #e2e8f0); border-radius: 8px; background: var(--background-fill-primary, transparent);">
-            <h2 style="margin-top: 0; color: var(--body-text-color, inherit);">{_html_lib.escape(r.get('subject') or '(No Subject)')}</h2>
             <div style="margin-bottom: 16px; color: var(--body-text-color-subdued, #64748b); font-size: 0.9em; line-height: 1.5;">
                 <div><strong style="color: var(--body-text-color, inherit);">From:</strong> {_html_lib.escape(r.get('sender', '—'))}</div>
                 <div><strong style="color: var(--body-text-color, inherit);">To:</strong> {_html_lib.escape(r.get('recipient', '—'))}</div>
@@ -162,7 +161,12 @@ def load_email_detail_by_id(selected_val: str):
             <iframe srcdoc="{iframe_src}" style="width: 100%; height: 600px; border: none; background: #ffffff; border-radius: 4px;"></iframe>
         </div>
         """
-        return html_str, r.get("status") or "PRE-PROCESSED"
+        
+        from career_tracker.ui.utils import _wrap_modal
+        modal_title = r.get('subject') or '(No Subject)'
+        final_html = _wrap_modal(modal_title, html_str)
+        
+        return final_html, r.get("status") or "PRE-PROCESSED"
     except Exception as e:
         return f"<p style='color:red;'>Error loading email: {e}</p>", gr.skip()
 

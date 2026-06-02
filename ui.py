@@ -9,7 +9,7 @@ os.chdir(ROOT)
 
 import gradio as gr
 from career_tracker.ui.logic import *
-from career_tracker.ui.utils import _format_ist, _days_old, _get_db, _get_app_repo, _get_email_repo, _get_event_repo, _get_settings, _build_html_table
+from career_tracker.ui.utils import _format_ist, _days_old, _get_db, _get_app_repo, _get_email_repo, _get_event_repo, _get_settings, _build_html_table, _html, _wrap_modal
 from career_tracker.ui.chat_logic import _pending_approvals_summary, _bot_approve, _bot_reject, _load_chat_memory, _save_chat_memory
 from career_tracker.ui.workflow_logic import _batch_worker
 from career_tracker.ui.approvals_logic import _review_action
@@ -41,6 +41,25 @@ button, .gr-button {
 }
 button:hover, .gr-button:hover {
     filter: brightness(1.1) !important;
+}
+
+/* Inline dropdowns */
+.inline-dropdown {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
+}
+.inline-dropdown label {
+    display: flex !important;
+    flex-direction: row !important;
+    align-items: center !important;
+    gap: 8px !important;
+}
+.inline-dropdown label > span:first-child {
+    margin-bottom: 0 !important;
+    white-space: nowrap !important;
+    color: #94a3b8 !important;
+    font-size: 13px !important;
 }
 
 #run-btn     { background: #4f46e5 !important; color: white !important; border: 1px solid #4338ca !important; box-shadow: 0 1px 2px rgba(0,0,0,0.1) !important;}
@@ -100,24 +119,84 @@ button:hover, .gr-button:hover {
 #floating-chat-panel {
     position: fixed !important;
     top: 0 !important;
-    right: -450px;
-    width: 420px !important;
+    right: -450px !important;
+    width: 400px !important;
     height: 100vh !important;
+    background: rgba(15, 23, 42, 0.85) !important;
+    backdrop-filter: blur(16px) !important;
+    -webkit-backdrop-filter: blur(16px) !important;
+    box-shadow: -10px 0 40px rgba(0, 0, 0, 0.5) !important;
+    border-left: 1px solid rgba(255, 255, 255, 0.05) !important;
     z-index: 9999 !important;
-    background: rgba(15, 23, 42, 0.95) !important;
-    backdrop-filter: blur(15px) !important;
-    -webkit-backdrop-filter: blur(15px) !important;
-    box-shadow: -10px 0 30px rgba(0, 0, 0, 0.5) !important;
-    transition: right 0.4s cubic-bezier(0.25, 1, 0.5, 1) !important;
+    transition: right 0.4s cubic-bezier(0.25, 0.8, 0.25, 1) !important;
     padding: 20px !important;
-    border-left: 1px solid rgba(255, 255, 255, 0.1) !important;
-    overflow-y: auto !important;
     display: flex !important;
     flex-direction: column !important;
-    border-radius: 0 !important;
 }
 #floating-chat-panel.open {
     right: 0 !important;
+}
+
+/* Global Preview Modal Overrides */
+#global-modal-overlay {
+    position: fixed !important;
+    top: 0; left: 0; right: 0; bottom: 0;
+    background: rgba(0, 0, 0, 0.75);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    z-index: 100000 !important;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+.global-modal-content {
+    background: #0f172a;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+    border-radius: 16px;
+    width: 100%;
+    max-width: 800px;
+    max-height: 90vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    position: relative;
+    animation: modalSlideIn 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes modalSlideIn {
+    from { opacity: 0; transform: translateY(20px) scale(0.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.modal-header {
+    padding: 16px 24px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: rgba(15, 23, 42, 0.95);
+}
+.modal-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: #f1f5f9;
+}
+.modal-close-btn {
+    background: transparent;
+    border: none;
+    color: #94a3b8;
+    font-size: 20px;
+    cursor: pointer;
+    padding: 4px;
+    transition: color 0.2s;
+}
+.modal-close-btn:hover {
+    color: #f8fafc;
+}
+.modal-body {
+    padding: 24px;
+    overflow-y: auto;
+    color: #e2e8f0;
+    line-height: 1.6;
 }
 
 /* Chat bubble styling */
@@ -127,6 +206,8 @@ button:hover, .gr-button:hover {
 """
 
 with gr.Blocks(title="Career Tracker") as app:
+    # ── Global Modal Container ──
+    global_preview_modal = gr.HTML(value="")
 
     gr.Markdown("# Career Tracker\n*Local-first AI Job Application Assistant*")
     with gr.Tabs():
@@ -190,8 +271,6 @@ with gr.Blocks(title="Career Tracker") as app:
                     manual_status_dropdown = gr.Dropdown(choices=["PRE-PROCESSED", "APPROVED", "REJECTED"], value="PRE-PROCESSED", label="Manually Change Selected Email Status", scale=3)
                     update_status_btn = gr.Button("✏️ Update Status", scale=1, variant="secondary")
 
-                email_detail = gr.HTML("<p style='color:#94a3b8; font-style:italic;'>Click a row in the table above to see full details.</p>")
-
                 def refresh_emails(status, lim):
                     html, msg = load_emails(status, int(lim))
                     return html, msg
@@ -250,7 +329,7 @@ with gr.Blocks(title="Career Tracker") as app:
                 email_hidden_btn.click(
                     load_email_detail_by_id,
                     inputs=[email_id_input],
-                    outputs=[email_detail, manual_status_dropdown]
+                    outputs=[global_preview_modal, manual_status_dropdown]
                 )
 
             # ── APPROVALS ────────────────────────────────────────────────────
@@ -274,76 +353,78 @@ with gr.Blocks(title="Career Tracker") as app:
                 """)
 
                 # ── SECTION 1: Email Drafts ───────────────────────────────
-                gr.HTML("<div style='font-size:14px;font-weight:600;color:#c4b5fd;margin:8px 0 4px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:4px;'>✉️ Email Drafts</div>")
+                sm_heading = gr.HTML("<div style='font-size:14px;font-weight:600;color:#c4b5fd;margin:8px 0 4px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:4px;'>✉️ Email Drafts: <span style='font-weight:normal;color:#a78bfa;'>Loading...</span></div>")
 
                 with gr.Group():
                     with gr.Row(equal_height=True):
                         sm_draft_filter = gr.Dropdown(
                             ["ALL", "DRAFTED", "AWAITING_DRAFTING"],
-                            value="ALL", label="Draft", scale=1, min_width=100,
+                            value="ALL", label="Draft:", scale=2,
+                            elem_classes="inline-dropdown", container=False
                         )
                         sm_sent_filter = gr.Dropdown(
                             ["ALL", "NOT SENT", "SENT"],
-                            value="ALL", label="Sent", scale=1, min_width=100,
+                            value="ALL", label="Sent:", scale=2,
+                            elem_classes="inline-dropdown", container=False
                         )
-                        sm_refresh_btn = gr.Button("🔄 Refresh", variant="secondary", scale=1, min_width=80)
-                        interactive_send_btn = gr.Button("⚡ Send Selected", variant="primary", elem_id="run-btn", scale=1, min_width=100)
-                        sm_reject_btn = gr.Button("✖ Reject", variant="stop", elem_id="reject-btn", scale=1, min_width=80)
+                        sm_refresh_btn = gr.Button("🔄 Refresh", variant="secondary", scale=1)
+                        interactive_send_btn = gr.Button("⚡ Send Selected", variant="primary", elem_id="run-btn", scale=2)
+                        sm_reject_btn = gr.Button("✖ Reject", variant="stop", elem_id="reject-btn", scale=1)
 
-                    sm_status = gr.Markdown("*Loading...*")
                     sm_table  = gr.HTML("<p style='color:#94a3b8;padding:8px;font-size:13px;'>Loading drafts...</p>")
-                approval_detail = gr.HTML(
-                    "<p style='color:#64748b;font-size:12px;padding:4px;'>Click a row to preview</p>"
-                )
 
                 def refresh_sm(draft_f, sent_f):
-                    return load_sent_mail_approvals(draft_f, sent_f)
+                    html, msg = load_sent_mail_approvals(draft_f, sent_f)
+                    heading = f"<div style='font-size:14px;font-weight:600;color:#c4b5fd;margin:8px 0 4px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:4px;'>✉️ Email Drafts: <span style='font-weight:normal;color:#a78bfa;'>{msg}</span></div>"
+                    return html, heading
 
-                sm_refresh_btn.click(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
-                sm_draft_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
-                sm_sent_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_status])
+                sm_refresh_btn.click(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_heading])
+                sm_draft_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_heading])
+                sm_sent_filter.change(refresh_sm, inputs=[sm_draft_filter, sm_sent_filter], outputs=[sm_table, sm_heading])
 
                 approval_hidden_btn.click(
                     load_approval_detail_by_id,
                     inputs=[approval_id_input],
-                    outputs=[approval_detail],
+                    outputs=[global_preview_modal],
                 )
 
                 def sm_reject_wrapper(short_id, draft_f, sent_f):
                     _, msg = reject_action(short_id, "")
                     html, tmsg = load_sent_mail_approvals(draft_f, sent_f)
-                    return html, f"{msg} | {tmsg}"
+                    heading = f"<div style='font-size:14px;font-weight:600;color:#c4b5fd;margin:8px 0 4px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:4px;'>✉️ Email Drafts: <span style='font-weight:normal;color:#a78bfa;'>{msg} | {tmsg}</span></div>"
+                    return html, heading
 
                 sm_reject_btn.click(
                     sm_reject_wrapper,
                     inputs=[approval_id_input, sm_draft_filter, sm_sent_filter],
-                    outputs=[sm_table, sm_status],
+                    outputs=[sm_table, sm_heading],
                 )
 
                 # ── SECTION 2: Portal Applications ────────────────────────
-                gr.HTML("<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>🌐 Portal Applications</div>")
+                aa_heading = gr.HTML("<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>🌐 Portal Applications: <span style='font-weight:normal;color:#7dd3fc;'>Loading...</span></div>")
 
                 with gr.Group():
                     with gr.Row(equal_height=True):
                         aa_sent_filter = gr.Dropdown(
                             ["ALL", "NOT APPLIED", "APPLIED"],
-                            value="ALL", label="Status", scale=1, min_width=100,
+                            value="ALL", label="Status:", scale=2,
+                            elem_classes="inline-dropdown", container=False
                         )
-                        aa_refresh_btn = gr.Button("🔄 Refresh", variant="secondary", scale=1, min_width=80)
-                        aa_automate_btn = gr.Button("🤖 Automate", variant="primary", scale=1, min_width=100)
-                        aa_reject_btn = gr.Button("✖ Skip", variant="stop", scale=1, min_width=80)
+                        # Added empty columns/elements to keep button sizes uniform with the section above
+                        gr.HTML("", scale=1) 
+                        aa_refresh_btn = gr.Button("🔄 Refresh", variant="secondary", scale=1)
+                        aa_automate_btn = gr.Button("🤖 Automate", variant="primary", scale=2)
+                        aa_reject_btn = gr.Button("✖ Skip", variant="stop", scale=1)
 
-                    aa_status = gr.Markdown("*Loading...*")
                     aa_table  = gr.HTML("<p style='color:#94a3b8;padding:8px;font-size:13px;'>Loading applications...</p>")
-                aa_detail = gr.HTML(
-                    "<p style='color:#64748b;font-size:12px;padding:4px;'>Click a row to see details</p>"
-                )
 
                 def refresh_aa(sent_f):
-                    return load_agent_apply_approvals(sent_f)
+                    html, msg = load_agent_apply_approvals(sent_f)
+                    heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>🌐 Portal Applications: <span style='font-weight:normal;color:#7dd3fc;'>{msg}</span></div>"
+                    return html, heading
 
-                aa_refresh_btn.click(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_status])
-                aa_sent_filter.change(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_status])
+                aa_refresh_btn.click(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_heading])
+                aa_sent_filter.change(refresh_aa, inputs=[aa_sent_filter], outputs=[aa_table, aa_heading])
 
                 def load_aa_detail(short_id):
                     """Show the email body and apply link for an agent_apply entry."""
@@ -382,7 +463,7 @@ with gr.Blocks(title="Career Tracker") as app:
                             else "<span style='color:#64748b;font-size:12px;'>No apply URL found</span>"
                         )
                         body_escaped = _html.escape(email_body)
-                        return f"""
+                        inner_html = f"""
                         <div style='color:#f8fafc;'>
                           <div style='background:#1e293b;border:1px solid #334155;border-radius:8px;padding:14px;'>
                             <div style='display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;'>
@@ -397,13 +478,14 @@ with gr.Blocks(title="Career Tracker") as app:
                           </div>
                         </div>
                         """
+                        return _wrap_modal(f"Portal Application (ID: {sid})", inner_html)
                     except Exception as e:
                         return f"<p style='color:#ef4444;'>Error: {_html.escape(str(e))}</p>"
 
                 agent_apply_hidden_btn.click(
                     load_aa_detail,
                     inputs=[agent_apply_id_input],
-                    outputs=[aa_detail],
+                    outputs=[global_preview_modal],
                 )
 
                 def aa_automate_application(history, short_id, sent_f):
@@ -491,7 +573,8 @@ with gr.Blocks(title="Career Tracker") as app:
                                             "content": f"🤖 **Browser Agent Finished**\n\n```bash\n" + "\\n".join(lines) + f"\n```\n\n✅ **Application submitted!**"
                                         }
                                         html, tmsg = load_agent_apply_approvals(sent_f)
-                                        yield history, gr.skip(), html, f"✅ Done! {tmsg}"
+                                        heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>🌐 Portal Applications: <span style='font-weight:normal;color:#7dd3fc;'>✅ Automate complete! {tmsg}</span></div>"
+                                        yield history, gr.skip(), html, heading
                                     else:
                                         history[log_msg_index] = {
                                             "role": "assistant", 
@@ -520,23 +603,28 @@ with gr.Blocks(title="Career Tracker") as app:
                 def aa_reject_wrapper(short_id, sent_f):
                     _, msg = reject_action(short_id, "Skipped via portal tab")
                     html, tmsg = load_agent_apply_approvals(sent_f)
-                    return html, f"{msg} | {tmsg}"
+                    heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>🌐 Portal Applications: <span style='font-weight:normal;color:#7dd3fc;'>{msg} | {tmsg}</span></div>"
+                    return html, heading
 
                 aa_reject_btn.click(
                     aa_reject_wrapper,
                     inputs=[agent_apply_id_input, aa_sent_filter],
-                    outputs=[aa_table, aa_status],
+                    outputs=[aa_table, aa_heading],
                 )
 
                 # Auto-load both sections on tab select
                 def on_approvals_tab_select():
                     sm_html, sm_msg = load_sent_mail_approvals("ALL", "ALL")
                     aa_html, aa_msg = load_agent_apply_approvals("ALL")
-                    return sm_html, sm_msg, aa_html, aa_msg
+                    
+                    sm_heading = f"<div style='font-size:14px;font-weight:600;color:#c4b5fd;margin:8px 0 4px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:4px;'>✉️ Email Drafts: <span style='font-weight:normal;color:#a78bfa;'>{sm_msg}</span></div>"
+                    aa_heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>🌐 Portal Applications: <span style='font-weight:normal;color:#7dd3fc;'>{aa_msg}</span></div>"
+                    
+                    return sm_html, sm_heading, aa_html, aa_heading
 
                 tab_approvals.select(
                     on_approvals_tab_select,
-                    outputs=[sm_table, sm_status, aa_table, aa_status]
+                    outputs=[sm_table, sm_heading, aa_table, aa_heading]
                 )
 
                 # Migration button tucked away at the bottom
@@ -1343,7 +1431,7 @@ with gr.Blocks(title="Career Tracker") as app:
         aa_automate_btn.click(
             aa_automate_application,
             inputs=[chatbot, agent_apply_id_input, aa_sent_filter],
-            outputs=[chatbot, open_chat_trigger, aa_table, aa_status],
+            outputs=[chatbot, open_chat_trigger, aa_table, aa_heading],
         )
 
         # Greet user on load with pending count

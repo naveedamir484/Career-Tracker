@@ -24,7 +24,7 @@ import html as _html
 __all__ = [
     '_format_ist', '_get_db', '_get_app_repo', '_get_email_repo',
     '_get_event_repo', '_get_settings', '_days_old', '_build_html_table',
-    '_html',
+    '_html', '_wrap_modal',
 ]
 
 
@@ -45,6 +45,23 @@ def _format_ist(date_str: str, date_only: bool = False) -> str:
         if date_only:
             return str(date_str)[:10]
         return str(date_str)[:16].replace("T", " ")
+
+
+def _wrap_modal(title: str, content: str) -> str:
+    """Wrap HTML content in a standard modal popup overlay."""
+    return f"""
+    <div id="global-modal-overlay" style="display:flex;" onclick="if(event.target.id === 'global-modal-overlay') this.style.display='none';">
+        <div class="global-modal-content">
+            <div class="modal-header">
+                <span class="modal-title">{_html.escape(title)}</span>
+                <button class="modal-close-btn" onclick="document.getElementById('global-modal-overlay').style.display='none'">✖</button>
+            </div>
+            <div class="modal-body">
+                {content}
+            </div>
+        </div>
+    </div>
+    """
 
 
 def _get_db():

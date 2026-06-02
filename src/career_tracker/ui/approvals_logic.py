@@ -852,8 +852,7 @@ def load_approval_detail_by_id(selected_val: str):
             )
             if app_rows:
                 job_info = dict(app_rows[0])
-
-        # Fetch / Fallback for recruiter_info
+                
         recruiter_info = p.get("recruiter_info")
         if not recruiter_info and email_id:
             rec_rows = db.execute(
@@ -1112,7 +1111,11 @@ def load_approval_detail_by_id(selected_val: str):
                 """)
 
         html_out.append("</div>")
-        return "".join(html_out)
+        
+        final_inner_html = "".join(html_out)
+        from career_tracker.ui.utils import _wrap_modal
+        modal_title = f"Approval Detail (ID: {short_id})"
+        return _wrap_modal(modal_title, final_inner_html)
     except Exception as e:
         import traceback
         err_val = _html.escape(str(e))
