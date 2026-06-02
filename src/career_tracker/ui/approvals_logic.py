@@ -597,7 +597,15 @@ def load_agent_apply_approvals(sent_filter: str = "NOT SENT"):
             sender = p.get("email_sender") or "—"
             subject = p.get("email_subject") or p.get("classification", {}).get("category", "—")
             apply_url = p.get("apply_url") or ""
-            body_preview = (p.get("email_body") or "")[:80] + ("..." if len(p.get("email_body") or "") > 80 else "")
+            raw_body = p.get("email_body") or ""
+            
+            # Strip HTML tags for a clean text preview
+            import re
+            clean_body = re.sub(r'<[^>]+>', ' ', raw_body).strip()
+            # Collapse multiple spaces
+            clean_body = re.sub(r'\s+', ' ', clean_body)
+            
+            body_preview = clean_body[:80] + ("..." if len(clean_body) > 80 else "")
 
             table_rows.append([
                 short_id + "...",
@@ -614,9 +622,13 @@ def load_agent_apply_approvals(sent_filter: str = "NOT SENT"):
             # Check for screenshot
             screenshot_path = os.path.abspath(os.path.join(os.getcwd(), "data", "screenshots", f"{full_id}.png"))
             if os.path.exists(screenshot_path):
-                # Ensure path works for Gradio file endpoint (use forward slashes)
-                gradio_path = screenshot_path.replace('\\', '/')
-                screenshots.append(gradio_path)
+                try:
+                    import base64
+                    with open(screenshot_path, "rb") as f:
+                        b64_data = base64.b64encode(f.read()).decode("utf-8")
+                    screenshots.append(f"data:image/png;base64,{b64_data}")
+                except Exception:
+                    screenshots.append(None)
             else:
                 screenshots.append(None)
 
@@ -727,9 +739,9 @@ def _build_agent_apply_table(
                 screenshot_url = screenshots[i] if i < len(screenshots) else None
                 if screenshot_url:
                     # Using raw JS to update the global modal wrapper's inner HTML and show it.
-                    # We inject an image tag pointing to Gradio's /file endpoint.
+                    # We inject the base64 image tag directly.
                     modal_title = "Screenshot Preview"
-                    inner_img = f"<img src='/file={screenshot_url}' style='max-width:100%;max-height:80vh;object-fit:contain;border-radius:4px;'/>"
+                    inner_img = f"<img src='{screenshot_url}' style='max-width:100%;max-height:80vh;object-fit:contain;border-radius:4px;'/>"
                     
                     # We can use the existing global-modal-overlay
                     # Use backticks for the innerHTML to avoid breaking the onclick double-quotes
@@ -1150,6 +1162,35 @@ def load_approval_detail_by_id(selected_val: str):
                             <span class='insight-key'>Subject</span>
                             <strong class='insight-val'>{subj_val}</strong>
                         </div>
+                    </div>
+                </div>
+                """)
+            
+            # Show email body if it exists (for agent_apply and others without draft body)
+            # Try to fetch the rich HTML directly from the emails table if we have the ID
+            email_body_rich = None
+            related_email_id = r.get("related_email_id")
+            if related_email_id:
+                try:
+                    email_row = db.execute_read("SELECT body_html, body_text FROM emails WHERE id=?", (related_email_id,))
+                    if email_row:
+                        row_dict = dict(email_row[0])
+                        email_body_rich = row_dict.get("body_html") or row_dict.get("body_text")
+                except Exception as e:
+                    pass
+                    
+            # Fallback to payload if DB fetch fails
+            if not email_body_rich:
+                email_body_rich = p.get("email_body")
+                
+            if email_body_rich:
+                # Escape quotes so it doesn't break the srcdoc attribute
+                safe_body = _html.escape(email_body_rich).replace('"', '&quot;').replace("'", "&#39;")
+                html_out.append(f"""
+                <div class='preview-card'>
+                    <div class='preview-card-title'>Email Content</div>
+                    <div style="background:#fff; padding:8px; border-radius:4px; margin-top:8px;">
+                        <iframe srcdoc="{safe_body}" style="width:100%; height:400px; border:none; border-radius:4px;"></iframe>
                     </div>
                 </div>
                 """)

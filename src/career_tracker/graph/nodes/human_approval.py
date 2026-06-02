@@ -38,6 +38,11 @@ _URL_PATTERN = _re.compile(
     _re.IGNORECASE,
 )
 
+_ANTI_KEYWORDS = _re.compile(
+    r"(unsubscribe|preferences|opt-out|linkedin\.com/in/|linkedin\.com/company/|twitter\.com|facebook\.com|instagram\.com)",
+    _re.IGNORECASE,
+)
+
 
 def _extract_apply_url(text: str) -> str:
     """Extract the most likely job-application URL from an email body.
@@ -53,12 +58,18 @@ def _extract_apply_url(text: str) -> str:
     urls = _URL_PATTERN.findall(text)
     if not urls:
         return ""
+        
+    # Filter out obvious anti-patterns like profile links and unsubscribe links
+    valid_urls = [u for u in urls if not _ANTI_KEYWORDS.search(u)]
+    if not valid_urls:
+        valid_urls = urls  # Fallback to all if everything was filtered out
+        
     # Prefer portal-keyword URLs
-    for url in urls:
+    for url in valid_urls:
         if _PORTAL_KEYWORDS.search(url):
             return url.rstrip(".,;)")
-    # Fallback: first URL
-    return urls[0].rstrip(".,;)")
+    # Fallback: first valid URL
+    return valid_urls[0].rstrip(".,;)")
 
 
 # ── Main node ─────────────────────────────────────────────────────────────────

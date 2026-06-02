@@ -35,7 +35,7 @@
             "value": "\"v=2&41915b9b-5d56-4bcd-807d-44e88e7659ef\"",
             "domain": ".linkedin.com",
             "path": "/",
-            "expires": 1811937110.894098,
+            "expires": 1811937637.650082,
             "size": 49,
             "httpOnly": false,
             "secure": true,
@@ -107,10 +107,10 @@
         },
         {
             "name": "NID",
-            "value": "531=A6708pirexDknXDkzhKO47fP7gMn0GfNWyLhfZ5E4SiJvtpn1KPLSm9bZbqaxRP70f9H4AwMvfHCfWK4RmhGj2ryRPd4VB_GatQQKImcIlTzOednA1psjXoHCxQZqP0C4uDkiH8N3C691o7R6fg3eqwDKUASsjZR0lOVSTIZ9-qC3kexVYa_dexmZzLYZ8K2ilvfQQ",
+            "value": "531=CYM40v6yJPT04tYEuITzQrWUjqz3jLtIW_lTwzXvpkVC5W_ejAT1Mtlv_bETyauZhIlZz_wsyuhYrqiTJwvFqIUUpE7G0h8cODDKCSI5xNSZt8baK-CFieAd-MudHKC2AUeSKwuxvJMQ9jz8OyNt0VKQRKgaaToUtmdNJ0PJh_yGeksE2Kk0HZwg5EdNRNQOTsAPsg",
             "domain": ".google.com",
             "path": "/",
-            "expires": 1796212306.412899,
+            "expires": 1796212833.428783,
             "size": 205,
             "httpOnly": true,
             "secure": true,
@@ -1227,7 +1227,7 @@
             "value": "ecd84763-315c-4cdd-ae57-d95256a1c77e",
             "domain": ".linkedin.com",
             "path": "/",
-            "expires": 1788177110.89387,
+            "expires": 1788177637.649896,
             "size": 43,
             "httpOnly": false,
             "secure": true,
@@ -1485,7 +1485,7 @@
             "value": "GA1.2.601121717.1780401108",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1780487510,
+            "expires": 1780488036,
             "size": 30,
             "httpOnly": false,
             "secure": false,
@@ -1499,7 +1499,7 @@
             "value": "1",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1780401168,
+            "expires": 1780401695,
             "size": 23,
             "httpOnly": false,
             "secure": false,
@@ -1513,7 +1513,7 @@
             "value": "1",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1780401168,
+            "expires": 1780401695,
             "size": 20,
             "httpOnly": false,
             "secure": false,
@@ -1527,7 +1527,7 @@
             "value": "fb.1.1780401108686.592152597433431044",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1788177114,
+            "expires": 1788177639,
             "size": 41,
             "httpOnly": false,
             "secure": false,
@@ -1556,7 +1556,7 @@
             "value": "eyJpZCI6IjljZGYzNDE1LTI1MmQtNTE5NS1hNmQzLTlmNDlkYmQyMzg4MiIsImNyZWF0ZWQiOjE3ODA0MDExMDg4NjIsImV4aXN0aW5nIjp0cnVlfQ==",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1811937110,
+            "expires": 1811937636,
             "size": 138,
             "httpOnly": false,
             "secure": true,
@@ -1598,10 +1598,10 @@
         },
         {
             "name": "XSRF-TOKEN",
-            "value": "eyJpdiI6IlhHZHI1QUk3UWJ2V09LdWJtM2UyYnc9PSIsInZhbHVlIjoialBuUTNMZHdvUmhsRVZpL1pMVFpiMWdnSDZXaDVvSE5KY3BmSmYyck4xRGxrRGltTGFhUFhWL1ZDdVNpNTIrRjRhYnZ1SklueTF2WmIrMjlLcDJueTRrWDVmck1UazFPUmJ4WWZzYnpKRmN6aXpQaFphUDFidjYrK0xodUtoZHAiLCJtYWMiOiIwNzcwMjVlYWU5NDAyNDBiNjc0NDM3NDRjYjg3ODRhNWVlN2U0MGQzOWYxNjBiODI3ZjJjYWVkZjVjNDRkOTY2IiwidGFnIjoiIn0%3D",
+            "value": "eyJpdiI6Ik1wNG5ocDJvcXVranZsY25HRUJrbEE9PSIsInZhbHVlIjoiQjZrR3EyNGVWTnNVRnpOb1pma2VQeGx3eFFCdGxCbHE2TEwyZWF6U1NVTElsb3NVc3RJSkNhdWNBWHdjN2xmMGxna3RsUkg2MTgwWU9TSVBpZHRDR0VGSDNUZjhaeDNVdnVCQ3RJZEI4UEFDRDZvQkRTemgvaDRETFR5dGJYV2ciLCJtYWMiOiI4M2IwNmRmMGEyOTJhYTViNzFiNjMzNGI4ZDAyOTQ1MmQ1YmNjNGMzZDVhNzY4ZWRkZjQxNjU3NTYyZjk4MTcyIiwidGFnIjoiIn0%3D",
             "domain": "platform.uplers.com",
             "path": "/",
-            "expires": 1780473109.409095,
+            "expires": 1780473635.63325,
             "size": 352,
             "httpOnly": false,
             "secure": true,
@@ -1613,10 +1613,10 @@
         },
         {
             "name": "uplers_session",
-            "value": "eyJpdiI6Ikc4UzEzbUlreUJtMnhiRTluNEhRU1E9PSIsInZhbHVlIjoiMG84TG0vVHErVXJsQnowK1cxQ2M5RkU0aytQTEpRSWp1OHZObWRBZ0QrUzhudU9xeXpvQWR1dC8rdGJBdmF2VFVUUFJaWCtkc1JYRVVWbHdBSCtacFV5SG5idGRETlorRUxrMnRPVUFrdm1iL0d5L21EMUNzN05sWmtyZzZ6am8iLCJtYWMiOiI4YWFhZDdkNDRiOThlZjIyNjUzNGNhN2IxMWM0OWI0ODA1OGRlNzYwMGE4YmY3ZTZmYjJjZGJiZWIxMmJhNWIzIiwidGFnIjoiIn0%3D",
+            "value": "eyJpdiI6IkZmWFF4V0NJYXFEVkVZTUFqQlBQOUE9PSIsInZhbHVlIjoid3Q2RExSMWpVaThNdCtuTjNsUVBHaFVvMkVmem1jdHQ3R0x3TVR4ZEFmT3ZkZzRaa3hLYUk4Y0l5Tmt1cXFvbDJkazUzd25EYmI5UXJ0dzZSdncva3BvNWppVHd3bm1ZOUNyQ1ZHOFBLNGd5eWw2NXFPS3lFdTZWKys1NmxmS2IiLCJtYWMiOiI2YWVmNGZiMmFjMzIwMGI1ZmYzMDFhYWMyZTE2OWZkYjYyOTZmYmY0YjRkYWJhMzE1MzE5YTI1MWRmNWZhY2FlIiwidGFnIjoiIn0%3D",
             "domain": "platform.uplers.com",
             "path": "/",
-            "expires": 1780473109.409309,
+            "expires": 1780473635.633467,
             "size": 356,
             "httpOnly": true,
             "secure": true,
@@ -1656,10 +1656,10 @@
         },
         {
             "name": "_ga_ERBR3E0XVD",
-            "value": "GS2.1.s1780401108$o1$g1$t1780401109$j59$l0$h0",
+            "value": "GS2.1.s1780401108$o1$g1$t1780401636$j59$l0$h0",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1814961109.932681,
+            "expires": 1814961636.178481,
             "size": 59,
             "httpOnly": false,
             "secure": false,
@@ -1687,7 +1687,7 @@
             "value": "GA1.2.476241009.1780401108",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1814961110.214879,
+            "expires": 1814961636.459917,
             "size": 29,
             "httpOnly": false,
             "secure": false,
@@ -1698,7 +1698,7 @@
         },
         {
             "name": "_gcl_au",
-            "value": "1.1.1861545528.1780401108.1206458334.1780401112.1780401115",
+            "value": "1.1.1861545528.1780401108.1206458334.1780401112.1780401640",
             "domain": ".uplers.com",
             "path": "/",
             "expires": 1788177108,
@@ -1712,10 +1712,10 @@
         },
         {
             "name": "_ga_MSKT5NMQT1",
-            "value": "GS2.1.s1780401108$o1$g1$t1780401115$j53$l0$h1172073458",
+            "value": "GS2.1.s1780401108$o1$g1$t1780401640$j55$l0$h1172073458",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1814961115.929965,
+            "expires": 1814961640.550235,
             "size": 68,
             "httpOnly": false,
             "secure": false,
@@ -1726,10 +1726,10 @@
         },
         {
             "name": "_ga_PH2GT624BD",
-            "value": "GS2.1.s1780401108$o1$g1$t1780401115$j53$l0$h0",
+            "value": "GS2.1.s1780401108$o1$g1$t1780401640$j56$l0$h0",
             "domain": ".uplers.com",
             "path": "/",
-            "expires": 1814961115.933505,
+            "expires": 1814961640.55364,
             "size": 59,
             "httpOnly": false,
             "secure": false,
@@ -1790,7 +1790,7 @@
                 },
                 {
                     "name": "hjActiveViewportIds",
-                    "value": "[{\"id\":\"e803cdd6-d929-49ba-ad76-75a3fb35b47f\",\"expireTimestamp\":1780422710813}]"
+                    "value": "[{\"id\":\"e803cdd6-d929-49ba-ad76-75a3fb35b47f\",\"expireTimestamp\":1780422710813},{\"id\":\"d4be5b8a-50dc-4f7b-8292-27653d8b8cd3\",\"expireTimestamp\":1780423237318}]"
                 },
                 {
                     "name": "swan_location",
@@ -1798,7 +1798,7 @@
                 },
                 {
                     "name": "user",
-                    "value": "{\"name\":\"Mohammad Naveed Amir\",\"email\":\"naveedamir484@gmail.com\",\"status\":1,\"total_experience\":\"5\",\"contact_number\":\"+91-7302114621\",\"created_at\":\"2026-03-09T13:27:18.000000Z\",\"profile_pic\":\"https://platform.uplers.com/images/placeholders/profile.png\",\"user_status\":1,\"created_through_admin_panel\":0,\"last_preference_at\":\"2026-05-28 17:40:29\",\"feedback_eligibility\":false,\"legal_signed\":1,\"is_deactivated\":0,\"recruitment_data\":[],\"login_provider_type\":null,\"talent_enc_id\":\"ekRWTlJVcEphOGlubkFZQTJwUWtPZz09\",\"current_ctc\":\"4000000\",\"expected_ctc\":\"5000000\",\"state\":null,\"city\":null,\"job_title\":\"Software Developer Engineer - II\",\"is_product\":true,\"product_company_count\":\"2\",\"has_interview\":false,\"resume\":\"Naveed Amir-54901773062835.pdf\",\"resume_data\":{\"image_count\":1,\"table_count\":1},\"resume_review\":[],\"job_function_id\":3,\"resume_health\":{\"is_eligible\":false,\"is_paid\":false,\"total_attempts\":5,\"user_attempts\":0,\"resume_healthchecked\":false,\"health_check\":[],\"transform\":{\"status\":0},\"current_profile_cv_healthchecked\":false},\"resume_tailored\":{\"is_tailored_eligible\":true,\"is_tailored_paid\":false,\"tailored_plan_validity\":0,\"active_plan\":\"\",\"active_plan_id\":null,\"plan_end_date\":null,\"tailor_extension_installed\":false,\"payment_received\":false},\"outreach\":{\"is_eligible\":true,\"is_outreach_paid\":false,\"outreach_plan_validity\":0,\"payment_received\":false,\"account_connected\":false,\"onboard_with_agent\":false,\"disabled_tailor\":true,\"chrome_extension\":false,\"onboarding_phase\":2,\"avaiable_for_interview_trial\":false},\"agent_connected\":false,\"agent_tailored_paid\":false,\"job_function\":\"Full Stack Development\",\"job_search_preference\":1,\"job_search_unavailable_until\":null,\"is_set_password_required\":false,\"joining_period\":\"30 Days\",\"is_uplers_cv\":false,\"tech_attempted\":false,\"enc_id\":\"MXQ3UnZXS0d4bHloL3ZLVzJwc1RoQT09\",\"linkedin_id\":\"https://www.linkedin.com/in/naveed-amir-2639051b4\",\"has_auto_fill_extension_installed\":false,\"profile_last_updated\":\"2026-06-02T11:51:48.000000Z\",\"resume_transform_price\":299,\"resume_tailored_plans\":{\"1\":{\"Name\":\"Starter Plan\",\"Price\":149,\"PriceText\":149,\"Validity\":3,\"ValidityText\":\"3 days\",\"Description\":\"Best for trying it on a few immediate applications\",\"CTA\":\"Get 3-Day Access\"},\"2\":{\"Name\":\"Premium Plan\",\"Price\":499,\"PriceText\":499,\"Validity\":30,\"ValidityText\":\"1 month\",\"Description\":\"Best for active job seekers applying regularly\",\"CTA\":\"Get 1-Month Access\"},\"3\":{\"Name\":\"Elite Plan\",\"Price\":999,\"PriceText\":999,\"Validity\":90,\"ValidityText\":\"3 months\",\"Description\":\"Best for serious job search across multiple roles\",\"CTA\":\"Get 3-Month Access\"}},\"t_id\":3188908,\"is_even_user\":true,\"agent_tailor_plans\":{\"1\":{\"Name\":\"Starter Plan\",\"Price\":1499,\"PriceText\":1499,\"Validity\":30,\"ValidityText\":\"1 month\",\"Description\":\"Best for trying it on a few immediate applications\",\"CTA\":\"Get 1-Month Access\"},\"3\":{\"Name\":\"Elite Plan\",\"Price\":2999,\"PriceText\":2999,\"Validity\":90,\"ValidityText\":\"3 months\",\"Description\":\"Best for serious job search across multiple roles\",\"CTA\":\"Get 3-Month Access\"}}}"
+                    "value": "{\"name\":\"Mohammad Naveed Amir\",\"email\":\"naveedamir484@gmail.com\",\"status\":1,\"total_experience\":\"5\",\"contact_number\":\"+91-7302114621\",\"created_at\":\"2026-03-09T13:27:18.000000Z\",\"profile_pic\":\"https://platform.uplers.com/images/placeholders/profile.png\",\"user_status\":1,\"created_through_admin_panel\":0,\"last_preference_at\":\"2026-05-28 17:40:29\",\"feedback_eligibility\":false,\"legal_signed\":1,\"is_deactivated\":0,\"recruitment_data\":[],\"login_provider_type\":null,\"talent_enc_id\":\"ekRWTlJVcEphOGlubkFZQTJwUWtPZz09\",\"current_ctc\":\"4000000\",\"expected_ctc\":\"5000000\",\"state\":null,\"city\":null,\"job_title\":\"Software Developer Engineer - II\",\"is_product\":true,\"product_company_count\":\"2\",\"has_interview\":false,\"resume\":\"Naveed Amir-54901773062835.pdf\",\"resume_data\":{\"image_count\":1,\"table_count\":1},\"resume_review\":[],\"job_function_id\":3,\"resume_health\":{\"is_eligible\":false,\"is_paid\":false,\"total_attempts\":5,\"user_attempts\":0,\"resume_healthchecked\":false,\"health_check\":[],\"transform\":{\"status\":0},\"current_profile_cv_healthchecked\":false},\"resume_tailored\":{\"is_tailored_eligible\":true,\"is_tailored_paid\":false,\"tailored_plan_validity\":0,\"active_plan\":\"\",\"active_plan_id\":null,\"plan_end_date\":null,\"tailor_extension_installed\":false,\"payment_received\":false},\"outreach\":{\"is_eligible\":true,\"is_outreach_paid\":false,\"outreach_plan_validity\":0,\"payment_received\":false,\"account_connected\":false,\"onboard_with_agent\":false,\"disabled_tailor\":true,\"chrome_extension\":false,\"onboarding_phase\":2,\"avaiable_for_interview_trial\":false},\"agent_connected\":false,\"agent_tailored_paid\":false,\"job_function\":\"Full Stack Development\",\"job_search_preference\":1,\"job_search_unavailable_until\":null,\"is_set_password_required\":false,\"joining_period\":\"30 Days\",\"is_uplers_cv\":false,\"tech_attempted\":false,\"enc_id\":\"MXQ3UnZXS0d4bHloL3ZLVzJwc1RoQT09\",\"linkedin_id\":\"https://www.linkedin.com/in/naveed-amir-2639051b4\",\"has_auto_fill_extension_installed\":false,\"profile_last_updated\":\"2026-06-02T12:00:35.000000Z\",\"resume_transform_price\":299,\"resume_tailored_plans\":{\"1\":{\"Name\":\"Starter Plan\",\"Price\":149,\"PriceText\":149,\"Validity\":3,\"ValidityText\":\"3 days\",\"Description\":\"Best for trying it on a few immediate applications\",\"CTA\":\"Get 3-Day Access\"},\"2\":{\"Name\":\"Premium Plan\",\"Price\":499,\"PriceText\":499,\"Validity\":30,\"ValidityText\":\"1 month\",\"Description\":\"Best for active job seekers applying regularly\",\"CTA\":\"Get 1-Month Access\"},\"3\":{\"Name\":\"Elite Plan\",\"Price\":999,\"PriceText\":999,\"Validity\":90,\"ValidityText\":\"3 months\",\"Description\":\"Best for serious job search across multiple roles\",\"CTA\":\"Get 3-Month Access\"}},\"t_id\":3188908,\"is_even_user\":true,\"agent_tailor_plans\":{\"1\":{\"Name\":\"Starter Plan\",\"Price\":1499,\"PriceText\":1499,\"Validity\":30,\"ValidityText\":\"1 month\",\"Description\":\"Best for trying it on a few immediate applications\",\"CTA\":\"Get 1-Month Access\"},\"3\":{\"Name\":\"Elite Plan\",\"Price\":2999,\"PriceText\":2999,\"Validity\":90,\"ValidityText\":\"3 months\",\"Description\":\"Best for serious job search across multiple roles\",\"CTA\":\"Get 3-Month Access\"}}}"
                 },
                 {
                     "name": "Df_0CPPa_7YBEPyvwMcC,12136746665",
@@ -1810,7 +1810,7 @@
                 },
                 {
                     "name": "_gcl_ls",
-                    "value": "{\"schema\":\"gcl\",\"version\":1,\"gcl_ctr\":{\"value\":{\"value\":2,\"timeouts\":0,\"errors\":0,\"eopCount\":0,\"creationTimeMs\":1780401110946},\"expires\":1788177110946}}"
+                    "value": "{\"schema\":\"gcl\",\"version\":1,\"gcl_ctr\":{\"value\":{\"value\":4,\"timeouts\":0,\"errors\":0,\"eopCount\":0,\"creationTimeMs\":1780401637903},\"expires\":1788177637903}}"
                 },
                 {
                     "name": "MmRdCPiZ9rYBEPyvwMcC,610872006665_expiresAt",
@@ -1864,7 +1864,7 @@
             "sessionStorage": [
                 {
                     "name": "hjViewportId",
-                    "value": "e803cdd6-d929-49ba-ad76-75a3fb35b47f"
+                    "value": "d4be5b8a-50dc-4f7b-8292-27653d8b8cd3"
                 },
                 {
                     "name": "lastPage",

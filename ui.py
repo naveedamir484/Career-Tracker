@@ -1454,6 +1454,7 @@ if __name__ == "__main__":
         server_port=7860,
         inbrowser=True,
         show_error=True,
+        allowed_paths=[os.path.abspath("data/screenshots")],
         theme=gr.themes.Base(
             primary_hue="violet",
             neutral_hue="slate",
