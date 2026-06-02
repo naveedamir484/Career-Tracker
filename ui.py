@@ -23,8 +23,14 @@ body {
     color: #e2e8f0;
 }
 
-/* Glassmorphism for blocks and panels */
-.gradio-container, .gr-box, .gr-panel {
+/* Fix for position:fixed inside Gradio containers breaking out of viewport */
+body, .gradio-container, .contain {
+    transform: none !important;
+    contain: none !important;
+}
+
+/* Glassmorphism for internal blocks and panels, but NOT the root container */
+.gr-box, .gr-panel, .wrap {
     background: rgba(15, 23, 42, 0.6) !important;
     backdrop-filter: blur(12px) !important;
     -webkit-backdrop-filter: blur(12px) !important;
@@ -119,9 +125,11 @@ button:hover, .gr-button:hover {
 #floating-chat-panel {
     position: fixed !important;
     top: 0 !important;
+    bottom: 0 !important;
+    height: auto !important;
     right: -450px !important;
     width: 400px !important;
-    height: 100vh !important;
+    box-sizing: border-box !important;
     background: rgba(15, 23, 42, 0.85) !important;
     backdrop-filter: blur(16px) !important;
     -webkit-backdrop-filter: blur(16px) !important;
@@ -1357,9 +1365,6 @@ with gr.Blocks(title="Career Tracker") as app:
         with gr.Row():
             quick_yes = gr.Button("✅ Yes / Approve", size="sm", variant="primary")
             quick_no  = gr.Button("❌ No / Reject",  size="sm", variant="stop")
-        with gr.Row():
-            quick_pending = gr.Button("📋 Show Pending", size="sm")
-            quick_profile = gr.Button("👤 My Profile",   size="sm")
 
         chat_input = gr.Textbox(
             placeholder="Ask anything, or just type 'yes' to approve…",
@@ -1367,9 +1372,14 @@ with gr.Blocks(title="Career Tracker") as app:
             lines=2,
             max_lines=4,
         )
-        with gr.Row():
-            chat_send  = gr.Button("Send", variant="primary", elem_id="chat-send", scale=3)
-            chat_clear = gr.Button("Clear", scale=1)
+        chat_send  = gr.Button("Send", variant="primary", elem_id="chat-send")
+        chat_clear = gr.Button("Clear", visible=False, elem_id="chat-clear-btn")
+        
+        gr.HTML("""
+        <button onclick="document.getElementById('chat-clear-btn').click()" style="position:absolute; top:25px; right:25px; background:none; border:none; cursor:pointer; font-size:22px; opacity:0.5; transition:opacity 0.2s; z-index:100;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Clear Chat">
+            🗑️
+        </button>
+        """)
 
         # Invisible triggers for force-opening/closing the sidebar
         open_chat_trigger = gr.Textbox(visible=False, elem_id="open-chat-trigger")
@@ -1395,15 +1405,6 @@ with gr.Blocks(title="Career Tracker") as app:
             lambda h: chat_handler("no", h),
             inputs=[chatbot], outputs=[chatbot, chat_input]
         ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick no
-        
-        quick_pending.click(
-            lambda h: chat_handler("show me all pending approvals with full details", h),
-            inputs=[chatbot], outputs=[chatbot, chat_input]
-        )
-        quick_profile.click(
-            lambda h: chat_handler("what do you know about me? show my profile", h),
-            inputs=[chatbot], outputs=[chatbot, chat_input]
-        )
 
         # Wire Run Workflow button in Inbox to our generator
         run_workflow_btn.click(
@@ -1436,7 +1437,17 @@ with gr.Blocks(title="Career Tracker") as app:
                 msg = "\U0001f44b Hi! No drafts pending right now. Run the workflow to scan your inbox. Ask me anything about your applications!"
             return [{"role": "assistant", "content": msg}]
 
-        app.load(_bot_greet, outputs=[chatbot])
+        _js_move_chat = """
+        () => {
+            setTimeout(() => {
+                const btn = document.querySelector('#floating-chat-btn');
+                const panel = document.querySelector('#floating-chat-panel');
+                if(btn && btn.parentElement !== document.body) document.body.appendChild(btn);
+                if(panel && panel.parentElement !== document.body) document.body.appendChild(panel);
+            }, 500);
+        }
+        """
+        app.load(_bot_greet, outputs=[chatbot], js=_js_move_chat)
 
 
 # ════════════════════════════════════════════════════════════════════════════

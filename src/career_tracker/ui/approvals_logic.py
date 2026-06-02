@@ -1169,7 +1169,7 @@ def load_approval_detail_by_id(selected_val: str):
             # Show email body if it exists (for agent_apply and others without draft body)
             # Try to fetch the rich HTML directly from the emails table if we have the ID
             email_body_rich = None
-            related_email_id = r.get("related_email_id")
+            related_email_id = email_id
             if related_email_id:
                 try:
                     email_row = db.execute_read("SELECT body_html, body_text FROM emails WHERE id=?", (related_email_id,))
