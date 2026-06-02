@@ -130,7 +130,7 @@ button:hover, .gr-button:hover {
     right: -450px !important;
     width: 400px !important;
     box-sizing: border-box !important;
-    background: rgba(15, 23, 42, 0.85) !important;
+    background: rgba(10, 10, 10, 0.95) !important;
     backdrop-filter: blur(16px) !important;
     -webkit-backdrop-filter: blur(16px) !important;
     box-shadow: -10px 0 40px rgba(0, 0, 0, 0.5) !important;
@@ -207,10 +207,37 @@ button:hover, .gr-button:hover {
     line-height: 1.6;
 }
 
-/* Chat bubble styling */
-#floating-chat-panel .message-wrap { gap: 12px !important; }
-#floating-chat-panel .bot { background: rgba(99, 102, 241, 0.15) !important; border: 1px solid rgba(99, 102, 241, 0.3) !important; border-radius: 12px !important; }
-#floating-chat-panel .user { background: rgba(255, 255, 255, 0.05) !important; border: 1px solid rgba(255, 255, 255, 0.1) !important; border-radius: 12px !important; }
+/* Chat bubble styling - Elegant Black/Light Grey Theme */
+#floating-chat-panel .message-wrap { gap: 16px !important; }
+#floating-chat-panel .bot { 
+    background: rgba(255, 255, 255, 0.03) !important; 
+    color: #e5e7eb !important; 
+    border: 1px solid rgba(255, 255, 255, 0.1) !important; 
+    border-radius: 16px 16px 16px 4px !important; 
+    font-size: 14px !important; 
+    line-height: 1.6 !important;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.2) !important;
+}
+#floating-chat-panel .user { 
+    background: #e5e7eb !important; 
+    color: #111827 !important; 
+    border: 1px solid #d1d5db !important; 
+    border-radius: 16px 16px 4px 16px !important; 
+    font-size: 14px !important; 
+    line-height: 1.6 !important;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1) !important;
+}
+
+/* Hide all scrollbars in the chat panel but keep scroll functionality */
+#floating-chat-panel ::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+}
+#floating-chat-panel * {
+    -ms-overflow-style: none !important;
+    scrollbar-width: none !important;
+}
 """
 
 with gr.Blocks(title="Career Tracker") as app:
@@ -1352,11 +1379,10 @@ with gr.Blocks(title="Career Tracker") as app:
     with gr.Column(elem_id="floating-chat-panel"):
         gr.Markdown("""
     ## 🤖 AI Assistant
-    *Approve drafts, ask questions, tell me about yourself — I remember everything.*
     """)
         chatbot = gr.Chatbot(
             label="",
-            height=560,
+            scale=1,
             placeholder="*I'm ready — ask anything or type **yes** to approve.*",
             layout="bubble",
         )
@@ -1442,9 +1468,49 @@ with gr.Blocks(title="Career Tracker") as app:
             setTimeout(() => {
                 const btn = document.querySelector('#floating-chat-btn');
                 const panel = document.querySelector('#floating-chat-panel');
+                
                 if(btn && btn.parentElement !== document.body) document.body.appendChild(btn);
-                if(panel && panel.parentElement !== document.body) document.body.appendChild(panel);
-            }, 500);
+                
+                if(panel && panel.parentElement !== document.body) {
+                    document.body.appendChild(panel);
+                    
+                    // Add a hidden drag handle to the left edge of the panel
+                    const resizer = document.createElement('div');
+                    resizer.style.position = 'absolute';
+                    resizer.style.top = '0';
+                    resizer.style.bottom = '0';
+                    resizer.style.left = '0';
+                    resizer.style.width = '8px';
+                    resizer.style.cursor = 'ew-resize';
+                    resizer.style.zIndex = '100000';
+                    resizer.title = 'Drag to resize chat';
+                    panel.appendChild(resizer);
+                    
+                    let isResizing = false;
+                    resizer.addEventListener('mousedown', (e) => {
+                        isResizing = true;
+                        document.body.style.cursor = 'ew-resize';
+                        document.body.style.userSelect = 'none'; 
+                        e.preventDefault();
+                    });
+                    
+                    window.addEventListener('mousemove', (e) => {
+                        if (!isResizing) return;
+                        const newWidth = window.innerWidth - e.clientX;
+                        if (newWidth > 300 && newWidth < window.innerWidth - 50) {
+                            panel.style.setProperty('width', newWidth + 'px', 'important');
+                        }
+                    });
+                    
+                    window.addEventListener('mouseup', () => {
+                        if (isResizing) {
+                            isResizing = false;
+                            document.body.style.cursor = '';
+                            document.body.style.userSelect = '';
+                        }
+                    });
+                }
+            }, 800);
         }
         """
         app.load(_bot_greet, outputs=[chatbot], js=_js_move_chat)
