@@ -98,8 +98,8 @@ button:hover, .gr-button:hover {
 /* Floating AI Assistant Button */
 #floating-chat-btn {
     position: fixed !important;
-    top: 30px !important;
-    right: 30px !important;
+    top: 19px !important;
+    right: 22px !important;
     width: 65px !important;
     height: 65px !important;
     border-radius: 50% !important;
@@ -135,6 +135,7 @@ button:hover, .gr-button:hover {
     -webkit-backdrop-filter: blur(16px) !important;
     box-shadow: -10px 0 40px rgba(0, 0, 0, 0.5) !important;
     border-left: 1px solid rgba(255, 255, 255, 0.05) !important;
+    border-radius: 19px 0 0 19px !important;
     z-index: 9999 !important;
     transition: right 0.4s cubic-bezier(0.25, 0.8, 0.25, 1) !important;
     padding: 20px !important;
@@ -238,10 +239,47 @@ button:hover, .gr-button:hover {
     -ms-overflow-style: none !important;
     scrollbar-width: none !important;
 }
+
+/* ==================================================== */
+/* 🚀 Custom Global Progress UI (Python Controlled)    */
+/* ==================================================== */
+
+/* Hide default Gradio progress completely so it doesn't overlap our global one */
+.wrap.progress, .progress-container {
+    display: none !important;
+}
+
+@keyframes rgb-shift {
+    0% { background-position: 100% 0; }
+    100% { background-position: -100% 0; }
+}
+
+/* Ensure the pending hack is disabled */
+.pending::after {
+    display: none !important;
+}
 """
 
+def build_progress_html(pct: float, msg: str) -> str:
+    if pct <= 0 and not msg:
+        # Mostly empty, no message
+        return """
+        <div id="global-progress-bar-container" style="position: fixed; top: 0; left: 0; width: 100%; height: 8px; background: rgba(30, 41, 59, 0.5); z-index: 100000; overflow: hidden; border-radius: 0; pointer-events: none;">
+            <div style="width: 0%; height: 100%; background: linear-gradient(90deg, #ef4444, #fca5a5, #ef4444); transition: width 0.3s ease;"></div>
+        </div>
+        """
+    return f"""
+    <div id="global-progress-bar-container" style="position: fixed; top: 0; left: 0; width: 100%; height: 8px; background: rgba(30, 41, 59, 0.8); z-index: 100000; overflow: hidden; border-radius: 0; pointer-events: none;">
+        <div style="width: {pct*100}%; height: 100%; background: linear-gradient(90deg, #ef4444, #fca5a5, #ef4444); background-size: 200% 100%; animation: rgb-shift 2s linear infinite; transition: width 0.3s ease;"></div>
+    </div>
+    <div style="position: fixed; top: 14px; left: 50%; transform: translateX(-50%); font-size: 13px; color: #fca5a5; font-weight: 600; background: rgba(15, 23, 42, 0.95); padding: 6px 16px; border-radius: 12px; backdrop-filter: blur(8px); border: 1px solid rgba(239, 68, 68, 0.4); box-shadow: 0 4px 12px rgba(0,0,0,0.5); z-index: 100001; text-align: center; max-width: 80%; pointer-events: none;">
+        {msg}
+    </div>
+    """
+
 with gr.Blocks(title="Career Tracker") as app:
-    # ── Global Modal Container ──
+    # ── Global UI Overlays ──
+    global_progress_ui = gr.HTML(value=build_progress_html(0, ""))
     global_preview_modal = gr.HTML(value="")
 
     gr.Markdown("# Career Tracker\n*Local-first AI Job Application Assistant*")
@@ -259,7 +297,7 @@ with gr.Blocks(title="Career Tracker") as app:
                     s, a = load_dashboard()
                     return s, f"### Recent Activity\n\n```\n{a}\n```"
 
-                refresh_dash_btn.click(refresh_dashboard, outputs=[stats_md, activity_md])
+                refresh_dash_btn.click(refresh_dashboard, outputs=[stats_md, activity_md], show_progress="minimal")
                 app.load(refresh_dashboard, outputs=[stats_md, activity_md])
 
 
@@ -269,7 +307,7 @@ with gr.Blocks(title="Career Tracker") as app:
                 with gr.Row(equal_height=True):
                     fix_status_btn = gr.Button("🔀 Fix Old Emails (Run Once)", variant="secondary", size="sm", scale=1)
                     fix_status_status = gr.Textbox(value="", show_label=False, interactive=False, scale=6, container=False)
-                fix_status_btn.click(fix_old_emails_status, inputs=[], outputs=[fix_status_status])
+                fix_status_btn.click(fix_old_emails_status, inputs=[], outputs=[fix_status_status], show_progress="minimal")
 
                 # ── SECTION 1: Emails ───────────────────────────────
                 emails_heading = gr.HTML("<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>Loading...</span></div>")
@@ -308,13 +346,19 @@ with gr.Blocks(title="Career Tracker") as app:
                     return html, heading
                     
                 def sync_emails(status, lim, lookback):
-                    html, msg = sync_and_load_emails(status, int(lim), lookback_hours=int(lookback))
-                    heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>{msg}</span></div>"
-                    return html, heading
+                    yield gr.skip(), gr.skip(), build_progress_html(0.1, "Starting email sync...")
+                    for update in sync_and_load_emails(status, int(lim), lookback_hours=int(lookback)):
+                        if isinstance(update, tuple) and len(update) == 2 and isinstance(update[0], float):
+                            pct, msg = update
+                            yield gr.skip(), gr.skip(), build_progress_html(pct, msg)
+                        else:
+                            html, msg = update
+                            heading = f"<div style='font-size:14px;font-weight:600;color:#38bdf8;margin:16px 0 4px;border-bottom:1px solid rgba(56,189,248,0.2);padding-bottom:4px;'>📬 Inbox: <span style='font-weight:normal;color:#7dd3fc;'>{msg}</span></div>"
+                            yield html, heading, build_progress_html(0, "")
 
-                refresh_email_btn.click(sync_emails, inputs=[inbox_status_filter, email_limit, lookback_slider], outputs=[emails_table, emails_heading])
-                inbox_status_filter.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_heading])
-                email_limit.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_heading])
+                refresh_email_btn.click(sync_emails, inputs=[inbox_status_filter, email_limit, lookback_slider], outputs=[emails_table, emails_heading, global_progress_ui])
+                inbox_status_filter.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_heading], show_progress="minimal")
+                email_limit.change(refresh_emails, inputs=[inbox_status_filter, email_limit], outputs=[emails_table, emails_heading], show_progress="minimal")
 
                 def on_emails_tab_select():
                     html, msg = load_emails("ALL")
@@ -358,7 +402,8 @@ with gr.Blocks(title="Career Tracker") as app:
                 email_inline_update_btn.click(
                     manually_update_email_status,
                     inputs=[email_id_input, manual_status_hidden_dropdown, inbox_status_filter, email_limit],
-                    outputs=[emails_table, emails_heading]
+                    outputs=[emails_table, emails_heading],
+                    show_progress="minimal"
                 )
 
                 # Use the hidden button click as the primary trigger since Textbox programmatic changes can be ignored
@@ -382,7 +427,7 @@ with gr.Blocks(title="Career Tracker") as app:
                 with gr.Row(equal_height=True):
                     reclassify_btn = gr.Button("⚙️ Migrate Data", variant="secondary", size="sm", scale=1)
                     reclassify_status = gr.Textbox(value="", show_label=False, interactive=False, scale=6, container=False)
-                reclassify_btn.click(reclassify_existing_approvals, inputs=[], outputs=[reclassify_status])
+                reclassify_btn.click(reclassify_existing_approvals, inputs=[], outputs=[reclassify_status], show_progress="minimal")
 
                 # ── SECTION 1: Email Drafts ───────────────────────────────
                 sm_heading = gr.HTML("<div style='font-size:14px;font-weight:600;color:#c4b5fd;margin:8px 0 4px;border-bottom:1px solid rgba(139,92,246,0.2);padding-bottom:4px;'>✉️ Email Drafts: <span style='font-weight:normal;color:#a78bfa;'>Loading...</span></div>")
@@ -1399,13 +1444,6 @@ with gr.Blocks(title="Career Tracker") as app:
             max_lines=4,
         )
         chat_send  = gr.Button("Send", variant="primary", elem_id="chat-send")
-        chat_clear = gr.Button("Clear", visible=False, elem_id="chat-clear-btn")
-        
-        gr.HTML("""
-        <button onclick="document.getElementById('chat-clear-btn').click()" style="position:absolute; top:25px; right:25px; background:none; border:none; cursor:pointer; font-size:22px; opacity:0.5; transition:opacity 0.2s; z-index:100;" onmouseover="this.style.opacity=1" onmouseout="this.style.opacity=0.5" title="Clear Chat">
-            🗑️
-        </button>
-        """)
 
         # Invisible triggers for force-opening/closing the sidebar
         open_chat_trigger = gr.Textbox(visible=False, elem_id="open-chat-trigger")
@@ -1417,33 +1455,34 @@ with gr.Blocks(title="Career Tracker") as app:
         close_chat_trigger.change(None, None, None, js="() => { document.querySelector('#floating-chat-panel').classList.remove('open'); }")
 
         # Wire send / submit
-        chat_send.click(chat_handler,  inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
-        chat_input.submit(chat_handler, inputs=[chat_input, chatbot], outputs=[chatbot, chat_input])
-        chat_clear.click(lambda: ([], ""), outputs=[chatbot, chat_input])
+        chat_send.click(chat_handler,  inputs=[chat_input, chatbot], outputs=[chatbot, chat_input], show_progress="minimal")
+        chat_input.submit(chat_handler, inputs=[chat_input, chatbot], outputs=[chatbot, chat_input], show_progress="minimal")
 
         # Quick-action buttons inject preset text then trigger handler
         quick_yes.click(
             lambda h: chat_handler("yes", h),
-            inputs=[chatbot], outputs=[chatbot, chat_input]
+            inputs=[chatbot], outputs=[chatbot, chat_input], show_progress="minimal"
         ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick yes
         
         quick_no.click(
             lambda h: chat_handler("no", h),
-            inputs=[chatbot], outputs=[chatbot, chat_input]
+            inputs=[chatbot], outputs=[chatbot, chat_input], show_progress="minimal"
         ).then(lambda: "close", outputs=[close_chat_trigger]) # Auto-close on quick no
 
         # Wire Run Workflow button in Inbox to our generator
         run_workflow_btn.click(
             run_workflow_from_inbox,
             inputs=[chatbot, inbox_status_filter, email_limit],
-            outputs=[chatbot, open_chat_trigger, emails_table, emails_heading]
+            outputs=[chatbot, open_chat_trigger, emails_table, emails_heading],
+            show_progress="minimal"
         )
 
         # Wire Interactive Send Selected button in Approvals to session starter
         interactive_send_btn.click(
             start_interactive_approval_session,
             inputs=[chatbot, approval_selected_ids],
-            outputs=[chatbot, open_chat_trigger]
+            outputs=[chatbot, open_chat_trigger],
+            show_progress="minimal"
         )
 
         # Wire Automate Application button in Approvals
@@ -1451,6 +1490,7 @@ with gr.Blocks(title="Career Tracker") as app:
             aa_automate_application,
             inputs=[chatbot, agent_apply_id_input, aa_sent_filter],
             outputs=[chatbot, open_chat_trigger, aa_table, aa_heading],
+            show_progress="minimal"
         )
 
         # Greet user on load with pending count

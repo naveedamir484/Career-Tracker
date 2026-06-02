@@ -189,7 +189,7 @@ def load_email_detail_by_id(selected_val: str):
 
 
 def sync_and_load_emails(status_filter: str = "ALL", limit: int = 50, lookback_hours: int = None):
-    """Sync emails from Gmail to local DB, then load them."""
+    """Sync emails from Gmail to local DB, then load them. Yields progress updates then returns final HTML."""
     try:
         from career_tracker.mcp_servers.gmail_server import fetch_recent_emails
         from career_tracker.models.email import EmailMessage
@@ -198,14 +198,20 @@ def sync_and_load_emails(status_filter: str = "ALL", limit: int = 50, lookback_h
         settings = _get_settings()
         hours = lookback_hours if lookback_hours is not None else getattr(settings, "email_lookback_hours", 24)
         
+        yield (0.2, f"Connecting to Gmail (fetching last {hours} hours)...")
         # Fetch from Gmail (increased max_results to ensure we don't truncate the time window)
         result = fetch_recent_emails(hours=hours, max_results=1000)
         emails = result.get("emails", [])
         
+        yield (0.5, f"Found {len(emails)} emails. Syncing to local database...")
         # Save to DB
         repo = _get_email_repo()
         new_count = 0
-        for email_data in emails:
+        total = len(emails)
+        for i, email_data in enumerate(emails):
+            if i % max(1, total // 10) == 0:
+                yield (0.5 + (0.3 * (i / total)), f"Processing email {i+1} of {total}...")
+                
             if not repo.exists(email_data["message_id"]):
                 # Parse date
                 try:
@@ -231,11 +237,12 @@ def sync_and_load_emails(status_filter: str = "ALL", limit: int = 50, lookback_h
                 repo.create(msg)
                 new_count += 1
                 
+        yield (0.9, "Reloading inbox view...")
         # Load table
         html, msg = load_emails(status_filter, limit)
-        return html, f"Synced {new_count} new emails. " + msg
+        yield (html, f"Synced {new_count} new emails. " + msg)
         
     except Exception as e:
         html, msg = load_emails(status_filter, limit)
-        return html, f"Sync Error: {e}. " + msg
+        yield (html, f"Sync Error: {e}. " + msg)
 
