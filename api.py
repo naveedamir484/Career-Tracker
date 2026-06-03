@@ -510,7 +510,7 @@ def start_review(req: StartReviewRequest):
         from career_tracker.agents.browser_agent import run_apply_agent_sync
         from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
         
-        PORTAL_LOGS[req.approval_id] = ["> Initializing Browser Automation for " + req.approval_id[:8] + "...\n\n"]
+        PORTAL_LOGS[req.approval_id] = ["```bash\n> Initializing Browser Automation for " + req.approval_id[:8] + "...\n\n"]
         
         def _log_fn(msg):
             PORTAL_LOGS[req.approval_id].append(msg + "\n\n")
@@ -547,6 +547,7 @@ def start_review(req: StartReviewRequest):
             except Exception as e:
                 _log_fn(f"❌ **Error:** {str(e)}")
             finally:
+                PORTAL_LOGS[req.approval_id].append("```\n")
                 PORTAL_LOGS[req.approval_id].append("__DONE__")
                 
         threading.Thread(target=_worker, daemon=True).start()
