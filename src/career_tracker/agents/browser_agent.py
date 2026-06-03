@@ -120,8 +120,8 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
                 break
                 
         browser = Browser(
-            browser_profile=browser_profile,
             executable_path=exec_path,
+            user_data_dir=profile_path,
             ignore_default_args=["--extensions-on-chrome-urls", "--enable-automation"],
             args=["--disable-infobars", "--disable-search-engine-choice-screen"]
         )
