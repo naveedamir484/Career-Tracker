@@ -20,6 +20,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+PORTAL_LOGS = {}
+
 @app.get("/api/health")
 def health_check():
     return {"status": "ok"}
@@ -289,12 +291,11 @@ def sync_emails_endpoint(lookback_hours: int = 24):
 
 @app.post("/api/workflow/run")
 def run_workflow_endpoint():
-    from fastapi.responses import StreamingResponse
-    import queue as Q
     import threading
-    import asyncio
+    import time
     
-    log_q = Q.Queue()
+    workflow_id = f"wf_{int(time.time())}"
+    PORTAL_LOGS[workflow_id] = ["```bash\n"]
     
     def _worker():
         try:
@@ -302,7 +303,7 @@ def run_workflow_endpoint():
             from datetime import datetime
             
             def _log(msg: str):
-                log_q.put(msg + "\n")
+                PORTAL_LOGS[workflow_id].append(msg + "\n")
                 
             _log(f"[{datetime.now().strftime('%H:%M:%S')}] Starting workflow...")
             _log("Building workflow graph...")
@@ -362,28 +363,15 @@ def run_workflow_endpoint():
                     
             _log(f"\n[{datetime.now().strftime('%H:%M:%S')}] Done.")
         except Exception as e:
-            log_q.put(f"\n[ERROR] {e}\n")
+            PORTAL_LOGS[workflow_id].append(f"\n[ERROR] {e}\n")
         finally:
-            log_q.put(None)
+            PORTAL_LOGS[workflow_id].append("```\n\n✅ **Workflow Completed!**\n")
+            PORTAL_LOGS[workflow_id].append("__DONE__")
             
-    async def _stream():
-        yield "```bash\n"
-        
-        t = threading.Thread(target=_worker, daemon=True)
-        t.start()
-        
-        while True:
-            try:
-                msg = log_q.get_nowait()
-                if msg is None:
-                    break
-                yield msg
-            except Q.Empty:
-                await asyncio.sleep(0.1)
-                
-        yield "```\n\n✅ **Workflow Completed!**"
-
-    return StreamingResponse(_stream(), media_type="text/plain")
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    
+    return {"workflow_id": workflow_id}
 
 @app.get("/api/approvals/{approval_id}")
 def get_approval_detail(approval_id: str):
@@ -497,7 +485,7 @@ class StartReviewRequest(BaseModel):
     type: str
 
 from fastapi.responses import JSONResponse, StreamingResponse
-PORTAL_LOGS = {}
+
 
 @app.get("/api/chat/logs/{approval_id}")
 def get_logs(approval_id: str, offset: int = 0):
@@ -697,6 +685,35 @@ def auth_gmail_account():
             return JSONResponse(status_code=500, content={"error": "Could not extract email address"})
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
+
+@app.get("/api/quota")
+def get_quota():
+    from career_tracker.services import _get_db
+    import json
+    from datetime import datetime
+    
+    db = _get_db()
+    today = datetime.utcnow().strftime("%Y-%m-%d")
+    
+    rows = db.execute(
+        "SELECT data FROM events WHERE event_type = 'llm_api_usage' AND timestamp LIKE ?",
+        (f"{today}%",)
+    )
+    
+    total_tokens = 0
+    total_cost = 0.0
+    for row in rows:
+        try:
+            data = json.loads(row["data"]) if isinstance(row["data"], str) else row["data"]
+            total_tokens += data.get("total_tokens", 0)
+            total_cost += data.get("cost", 0.0)
+        except Exception:
+            pass
+            
+    return {
+        "tokens_today": total_tokens,
+        "cost_today": total_cost
+    }
 
 @app.get("/api/settings")
 def get_settings_endpoint():

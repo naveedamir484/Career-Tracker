@@ -16,6 +16,51 @@ from career_tracker.config import get_settings
 logger = structlog.get_logger(__name__)
 
 
+from langchain.callbacks.base import BaseCallbackHandler
+from langchain_core.outputs import LLMResult
+from typing import Any
+
+class TokenUsageCallbackHandler(BaseCallbackHandler):
+    def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
+        try:
+            if not response.llm_output:
+                return
+            
+            token_usage = response.llm_output.get("token_usage", {})
+            if not token_usage:
+                return
+                
+            prompt_tokens = token_usage.get("prompt_tokens", 0)
+            completion_tokens = token_usage.get("completion_tokens", 0)
+            total_tokens = token_usage.get("total_tokens", 0)
+            
+            # Simple cost estimation based on gpt-4o-mini
+            # $0.150 / 1M input tokens, $0.600 / 1M output tokens
+            cost = (prompt_tokens / 1_000_000 * 0.150) + (completion_tokens / 1_000_000 * 0.600)
+            
+            def _log():
+                try:
+                    from career_tracker.db.repositories.event_repo import EventRepository
+                    EventRepository().log(
+                        event_type="llm_api_usage",
+                        entity_type="llm",
+                        entity_id="usage",
+                        data={
+                            "prompt_tokens": prompt_tokens,
+                            "completion_tokens": completion_tokens,
+                            "total_tokens": total_tokens,
+                            "cost": cost
+                        }
+                    )
+                except Exception:
+                    pass
+                    
+            import threading
+            threading.Thread(target=_log, daemon=True).start()
+        except Exception as e:
+            logger.warning("token_usage_tracking_failed", error=str(e))
+
+
 @lru_cache(maxsize=1)
 def get_llm() -> ChatOpenAI:
     """Return a cached ChatOpenAI instance configured from settings.
@@ -32,6 +77,7 @@ def get_llm() -> ChatOpenAI:
         base_url=settings.openai_api_base,
         max_retries=2,
         request_timeout=60,
+        callbacks=[TokenUsageCallbackHandler()],
     )
 
     logger.info(

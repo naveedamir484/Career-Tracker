@@ -171,17 +171,22 @@ export default function Inbox() {
     addChatMessage({ role: 'assistant', content: '⚙️ **Starting Workflow...**\n' });
     
     try {
-      const res = await fetch('http://localhost:8000/api/workflow/run', { method: 'POST' });
-      if (!res.body) throw new Error('No response body');
+      const res = await axios.post('http://localhost:8000/api/workflow/run');
+      const { workflow_id } = res.data;
       
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      
+      let offset = 0;
       while (true) {
-        const { done, value } = await reader.read();
+        const pollRes = await axios.get(`http://localhost:8000/api/chat/logs/${workflow_id}?offset=${offset}`);
+        const { logs, done } = pollRes.data;
+        
+        if (logs && logs.length > 0) {
+          const newText = logs.join("");
+          updateLastMessage(prev => prev + newText);
+          offset += logs.length;
+        }
+        
         if (done) break;
-        const chunk = decoder.decode(value);
-        updateLastMessage(prev => prev + chunk);
+        await new Promise(r => setTimeout(r, 1000));
       }
       refetch();
     } catch (err) {
