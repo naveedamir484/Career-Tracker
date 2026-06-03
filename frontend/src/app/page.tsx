@@ -3,6 +3,7 @@
 import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { Briefcase, FileText, Mail, Activity, ArrowUpRight } from 'lucide-react';
+import { ReachGraph } from '@/components/ReachGraph';
 
 export default function Dashboard() {
   const { data, isLoading, error } = useQuery({
@@ -57,6 +58,11 @@ export default function Dashboard() {
             </div>
           );
         })}
+      </div>
+
+      {/* Seismic Reach Graph */}
+      <div className="mb-12">
+        <ReachGraph />
       </div>
 
       <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">

@@ -27,6 +27,57 @@ app.add_middleware(
 def health_check():
     return {"status": "ok"}
 
+@app.get("/api/dashboard/weekly-reach")
+def get_weekly_reach(weeks: int = 8):
+    """Return weekly application reach data for the seismic graph."""
+    from datetime import datetime, timedelta
+    db = _get_db()
+    
+    today = datetime.utcnow()
+    # Align to the start of the current week (Monday)
+    start_of_week = today - timedelta(days=today.weekday())
+    start_of_week = start_of_week.replace(hour=0, minute=0, second=0, microsecond=0)
+    
+    result = []
+    for i in range(weeks - 1, -1, -1):
+        week_start = start_of_week - timedelta(weeks=i)
+        week_end = week_start + timedelta(days=6, hours=23, minutes=59, seconds=59)
+        
+        ws = week_start.strftime('%Y-%m-%d')
+        we = week_end.strftime('%Y-%m-%d 23:59:59')
+        
+        # Count applications applied in this week
+        app_rows = db.execute(
+            "SELECT COUNT(*) as c FROM applications WHERE status='APPLIED' AND (applied_at BETWEEN ? AND ? OR (applied_at IS NULL AND created_at BETWEEN ? AND ?))",
+            (ws, we, ws, we)
+        )
+        app_count = app_rows[0]['c'] if app_rows else 0
+        
+        # Count approved agent_apply approvals in this week
+        appr_rows = db.execute(
+            "SELECT COUNT(*) as c FROM approval_queue WHERE action_type='agent_apply' AND status IN ('APPROVED', 'APPLIED') AND (reviewed_at BETWEEN ? AND ? OR (reviewed_at IS NULL AND created_at BETWEEN ? AND ?))",
+            (ws, we, ws, we)
+        )
+        appr_count = appr_rows[0]['c'] if appr_rows else 0
+        
+        total = app_count + appr_count
+        
+        # Week label
+        week_num = weeks - i
+        label = f"Week {week_num}"
+        date_label = f"{week_start.strftime('%b %d')} – {week_end.strftime('%b %d')}"
+        
+        result.append({
+            "week": week_num,
+            "label": label,
+            "date_range": date_label,
+            "start": ws,
+            "end": we,
+            "count": total,
+        })
+    
+    return {"weeks": result}
+
 @app.get("/api/dashboard")
 def get_dashboard():
     stats_html, activity_text = load_dashboard()
