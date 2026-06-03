@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { useState, useCallback } from 'react';
 import { useStore } from '@/store';
-import { Send, Globe, Check, X, Search } from 'lucide-react';
+import { Send, Globe, Check, X, Search, Filter } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { PreviewModal } from '@/components/PreviewModal';
 
@@ -19,18 +19,21 @@ export default function Approvals() {
   const [previewTitle, setPreviewTitle] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
 
+  // Filter state
+  const [statusFilter, setStatusFilter] = useState('PENDING_APPROVAL');
+
   const { data: sentMails, isLoading: mailLoading } = useQuery({
-    queryKey: ['approvals', 'sent_mail'],
+    queryKey: ['approvals', 'sent_mail', statusFilter],
     queryFn: async () => {
-      const res = await axios.get('http://localhost:8000/api/approvals/sent_mail');
+      const res = await axios.get(`http://localhost:8000/api/approvals/sent_mail?status=${statusFilter}`);
       return res.data.approvals;
     }
   });
 
   const { data: agentApplies, isLoading: agentLoading } = useQuery({
-    queryKey: ['approvals', 'agent_apply'],
+    queryKey: ['approvals', 'agent_apply', statusFilter],
     queryFn: async () => {
-      const res = await axios.get('http://localhost:8000/api/approvals/agent_apply');
+      const res = await axios.get(`http://localhost:8000/api/approvals/agent_apply?status=${statusFilter}`);
       return res.data.approvals;
     }
   });
@@ -69,13 +72,29 @@ export default function Approvals() {
     <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 pb-12">
       <div className="flex items-center justify-between mb-8">
         <h2 className="text-2xl font-bold text-slate-100">Action Center</h2>
-        <div className="relative">
-          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input 
-            type="text" 
-            placeholder="Search approvals..." 
-            className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 w-64"
-          />
+        <div className="flex items-center gap-4">
+          <div className="relative">
+            <Filter size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <select 
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 appearance-none cursor-pointer"
+            >
+              <option value="ALL">All Status</option>
+              <option value="PENDING_APPROVAL">Pending</option>
+              <option value="APPROVED">Approved / Applied</option>
+              <option value="REJECTED">Rejected</option>
+            </select>
+          </div>
+          
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input 
+              type="text" 
+              placeholder="Search approvals..." 
+              className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 w-64"
+            />
+          </div>
         </div>
       </div>
 
@@ -86,7 +105,9 @@ export default function Approvals() {
             <div className="p-2 bg-indigo-500/10 rounded-lg">
               <Send size={20} className="text-indigo-400" />
             </div>
-            <h3 className="text-lg font-semibold text-slate-200">Email Drafts Pending Review</h3>
+            <h3 className="text-lg font-semibold text-slate-200">
+              {statusFilter === 'PENDING_APPROVAL' ? 'Email Drafts Pending Review' : 'Email Drafts'}
+            </h3>
             <span className="ml-2 bg-slate-800 text-slate-300 text-xs py-0.5 px-2.5 rounded-full font-medium">
               {sentMails?.length || 0}
             </span>
@@ -117,16 +138,27 @@ export default function Approvals() {
                       {row.id.substring(0, 8)}
                     </span>
                   </div>
-                  <h4 className="font-semibold text-slate-200 mb-1 line-clamp-1">{payload.draft?.subject || 'No Subject'}</h4>
-                  <p className="text-sm text-slate-400 mb-4 flex-1">To: {payload.draft?.to || 'Unknown'}</p>
+                  <h4 className="font-semibold text-slate-200 mb-1 line-clamp-1" title={payload.draft?.subject || 'No Subject'}>{payload.draft?.subject || 'No Subject'}</h4>
+                  <div className="flex-1 flex flex-col gap-1.5 mb-3">
+                    <p className="text-sm text-slate-400 line-clamp-1">To: {payload.draft?.to || 'Unknown'}</p>
+                    {payload.classification?.category && (
+                      <span className="text-[11px] font-medium text-indigo-400 bg-indigo-500/10 border border-indigo-500/20 px-2 py-0.5 rounded w-fit line-clamp-1">
+                        {payload.classification.category}
+                      </span>
+                    )}
+                  </div>
                   
                   <div className="flex gap-2 mt-auto pt-4 border-t border-slate-800/50 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button 
-                      onClick={(e) => { e.stopPropagation(); handleReview('email', row.id); }}
-                      className="flex-1 bg-indigo-500 hover:bg-indigo-400 text-slate-950 font-semibold py-1.5 rounded-lg text-sm transition-colors"
-                    >
-                      Review &amp; Approve
-                    </button>
+                    {row.status === 'PENDING_APPROVAL' ? (
+                      <button 
+                        onClick={(e) => { e.stopPropagation(); handleReview('email', row.id); }}
+                        className="flex-1 bg-indigo-500 hover:bg-indigo-400 text-slate-950 font-semibold py-1.5 rounded-lg text-sm transition-colors"
+                      >
+                        Review &amp; Approve
+                      </button>
+                    ) : (
+                      <div className="flex-1 text-center py-1.5 text-xs text-slate-500 italic">No actions available</div>
+                    )}
                   </div>
                 </div>
               )
@@ -145,7 +177,9 @@ export default function Approvals() {
             <div className="p-2 bg-sky-500/10 rounded-lg">
               <Globe size={20} className="text-sky-400" />
             </div>
-            <h3 className="text-lg font-semibold text-slate-200">Portal Applications Pending Execution</h3>
+            <h3 className="text-lg font-semibold text-slate-200">
+              {statusFilter === 'PENDING_APPROVAL' ? 'Portal Applications Pending Execution' : 'Portal Applications'}
+            </h3>
             <span className="ml-2 bg-slate-800 text-slate-300 text-xs py-0.5 px-2.5 rounded-full font-medium">
               {agentApplies?.length || 0}
             </span>
@@ -176,22 +210,44 @@ export default function Approvals() {
                       {row.id.substring(0, 8)}
                     </span>
                   </div>
-                  <h4 className="font-semibold text-slate-200 mb-1">{payload.job_title}</h4>
-                  <p className="text-sm text-slate-400 mb-4 flex-1">@ {payload.company_name}</p>
+                  <h4 className="font-semibold text-slate-200 mb-1 line-clamp-1" title={payload.job_title || payload.email_subject || 'Application'}>{payload.job_title || payload.email_subject || 'Application'}</h4>
+                  <div className="flex-1 flex flex-col gap-1.5 mb-3">
+                    <p className="text-sm text-slate-400 line-clamp-1">@ {payload.company_name || 'Unknown Company'}</p>
+                    {(payload.job_info?.location || payload.suggested_resume) && (
+                      <div className="flex items-center gap-1.5 overflow-hidden mt-0.5">
+                        {payload.job_info?.location && (
+                          <span className="text-[11px] font-medium text-slate-400 bg-slate-800 border border-slate-700 px-2 py-0.5 rounded truncate max-w-[120px]" title={payload.job_info.location}>
+                            {payload.job_info.location}
+                          </span>
+                        )}
+                        {payload.suggested_resume && (
+                          <span className="text-[11px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded flex-shrink-0">
+                            Resume ready
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   
                   <div className="flex gap-2 mt-auto pt-4 border-t border-slate-800/50 opacity-0 group-hover:opacity-100 transition-opacity">
-                    <button 
-                      onClick={(e) => { e.stopPropagation(); handleReview('portal', row.id); }}
-                      className="flex-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold py-1.5 rounded-lg text-sm transition-colors"
-                    >
-                      Automate Application
-                    </button>
-                    <button 
-                      onClick={(e) => e.stopPropagation()}
-                      className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors border border-slate-700"
-                    >
-                      <X size={18} />
-                    </button>
+                    {row.status === 'PENDING_APPROVAL' ? (
+                      <>
+                        <button 
+                          onClick={(e) => { e.stopPropagation(); handleReview('portal', row.id); }}
+                          className="flex-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold py-1.5 rounded-lg text-sm transition-colors"
+                        >
+                          Automate Application
+                        </button>
+                        <button 
+                          onClick={(e) => e.stopPropagation()}
+                          className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors border border-slate-700"
+                        >
+                          <X size={18} />
+                        </button>
+                      </>
+                    ) : (
+                      <div className="flex-1 text-center py-1.5 text-xs text-slate-500 italic">No actions available</div>
+                    )}
                   </div>
                 </div>
               )

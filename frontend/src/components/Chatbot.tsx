@@ -1,13 +1,18 @@
 "use client";
 
 import { useStore } from '@/store';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Bot, X, Send } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 export function Chatbot() {
+  const [mounted, setMounted] = useState(false);
   const { isChatOpen, setChatOpen, chatHistory, addChatMessage } = useStore();
   const [input, setInput] = useState('');
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -21,6 +26,8 @@ export function Chatbot() {
       addChatMessage({ role: 'assistant', content: "Backend integration pending." });
     }, 500);
   };
+
+  if (!mounted) return null;
 
   return (
     <>

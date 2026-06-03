@@ -1,12 +1,18 @@
 "use client";
 
 import { useStore } from '@/store';
+import { useState, useEffect } from 'react';
 
 export function GlobalProgress() {
+  const [mounted, setMounted] = useState(false);
   const pct = useStore(state => state.progressPct);
   const msg = useStore(state => state.progressMsg);
 
-  if (pct <= 0 && !msg) return null;
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  if (!mounted || (pct <= 0 && !msg)) return null;
 
   return (
     <>

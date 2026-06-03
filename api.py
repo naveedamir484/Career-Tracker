@@ -93,7 +93,7 @@ def get_emails(status: str = "ALL", limit: int = 50):
 def get_sent_mail_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
     db = _get_db()
     
-    query = "SELECT id, created_at, action_type, status, payload FROM approval_queue WHERE action_type='send_email'"
+    query = "SELECT id, created_at, action_type, status, payload FROM approval_queue WHERE action_type IN ('sent_mail', 'send_email')"
     params = []
     
     if status != "ALL":
