@@ -4,10 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import logging
 
-from career_tracker.ui.dashboard_logic import load_dashboard
-from career_tracker.ui.inbox_logic import load_emails
-from career_tracker.ui.approvals_logic import load_sent_mail_approvals, load_agent_apply_approvals
-from career_tracker.ui.utils import _get_db
+from career_tracker.services import _get_db
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -80,10 +77,7 @@ def get_weekly_reach(weeks: int = 8):
 
 @app.get("/api/dashboard")
 def get_dashboard():
-    stats_html, activity_text = load_dashboard()
-    # Extract numbers from stats_html or return it as-is for now
-    # Since load_dashboard returns HTML/markdown, we will eventually refactor it.
-    # For now, let's just parse the DB directly to return JSON.
+    # We query the DB directly to return JSON for the Next.js frontend
     db = _get_db()
     
     # 1. Total Jobs tracked
@@ -260,7 +254,7 @@ def get_email_detail(email_id: str):
 def sync_emails_endpoint(lookback_hours: int = 24):
     from career_tracker.mcp_servers.gmail_server import fetch_recent_emails
     from career_tracker.models.email import EmailMessage
-    from career_tracker.ui.utils import _get_email_repo
+    from career_tracker.services import _get_email_repo
     
     result = fetch_recent_emails(hours=lookback_hours, max_results=1000)
     emails = result.get("emails", [])
@@ -513,7 +507,7 @@ def get_logs(approval_id: str, offset: int = 0):
 
 @app.post("/api/chat/start_review")
 def start_review(req: StartReviewRequest):
-    from career_tracker.ui.approvals_logic import _generate_draft_on_demand
+    from career_tracker.services import _generate_draft_on_demand
     import time
     
     if req.type == "portal":
@@ -606,7 +600,7 @@ def handle_chat(req: ChatRequest):
             if suggested:
                 attach_cv = True
                 
-        from career_tracker.ui.approvals_logic import _send_approval_immediately
+        from career_tracker.services import _send_approval_immediately
         res = _send_approval_immediately(req.approval_id, attach_cv=attach_cv)
         return {"reply": res, "clearReviewId": True}
         
@@ -637,7 +631,7 @@ def handle_chat(req: ChatRequest):
                 return {"reply": f"✅ I've updated the Apply URL to `{url}`.\n\nPlease click **Automate Application** again to run the browser agent!", "clearReviewId": False}
             return {"reply": "⚠️ This is a Portal Application automation task, not an email draft.\n\nIf the Apply URL was missing, please **paste the direct Apply URL** here so I can retry. Or type 'skip' to ignore this application.", "clearReviewId": False}
         
-    from career_tracker.ui.approvals_logic import _rewrite_draft_with_feedback
+    from career_tracker.services import _rewrite_draft_with_feedback
     res = _rewrite_draft_with_feedback(req.approval_id, req.message)
     return {"reply": f"Here is the updated draft based on your feedback:\n\n{res}", "clearReviewId": False}
 
@@ -706,13 +700,13 @@ def auth_gmail_account():
 
 @app.get("/api/settings")
 def get_settings_endpoint():
-    from career_tracker.ui.settings_logic import load_settings
+    from career_tracker.services import load_settings
     key, base, model, poll, cache_ttl, msg = load_settings()
     return {"api_key": key, "api_base": base, "model": model, "poll_interval": poll, "cache_ttl": cache_ttl, "message": msg}
 
 @app.post("/api/settings")
 def update_settings_endpoint(req: SettingsRequest):
-    from career_tracker.ui.settings_logic import save_settings
+    from career_tracker.services import save_settings
     msg = save_settings(req.api_key, req.api_base, req.model, req.poll_interval, req.cache_ttl)
     return {"status": "success", "message": msg}
 
@@ -727,7 +721,7 @@ def get_profile_endpoint():
 
 @app.post("/api/profile")
 def update_profile_endpoint(req: ProfileRequest):
-    from career_tracker.ui.settings_logic import save_profile
+    from career_tracker.services import save_profile
     msg = save_profile(
         name=req.name,
         email=req.email,
@@ -742,7 +736,7 @@ def update_profile_endpoint(req: ProfileRequest):
 
 @app.get("/api/setup/status")
 def get_setup_status_endpoint():
-    from career_tracker.ui.settings_logic import check_setup
+    from career_tracker.services import check_setup
     status_text = check_setup()
     return {"status_text": status_text}
 
@@ -753,7 +747,7 @@ import os
 
 @app.post("/api/upload/cv")
 async def upload_cv_endpoint(file: UploadFile = File(...)):
-    from career_tracker.ui.settings_logic import handle_cv_upload
+    from career_tracker.services import handle_cv_upload
     # Save the uploaded file to a temporary location
     try:
         with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
@@ -768,13 +762,13 @@ async def upload_cv_endpoint(file: UploadFile = File(...)):
 
 @app.get("/api/cv/status")
 def get_cv_status_endpoint():
-    from career_tracker.ui.settings_logic import load_cv_status
+    from career_tracker.services import load_cv_status
     status_text = load_cv_status()
     return {"status_text": status_text}
 
 @app.post("/api/upload/profile")
 async def upload_profile_endpoint(file: UploadFile = File(...)):
-    from career_tracker.ui.settings_logic import handle_profile_upload
+    from career_tracker.services import handle_profile_upload
     try:
         # Save uploaded file to temp location
         suffix = os.path.splitext(file.filename)[1] if file.filename else ".txt"

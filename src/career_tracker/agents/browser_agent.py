@@ -194,7 +194,8 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
             
         # Run the agent
         # The agent returns a History object containing steps, results, and screenshots
-        result = await agent.run()
+        # Limit max_steps to 15 to prevent infinite loops and save LLM token costs.
+        result = await agent.run(max_steps=15)
         
         # Check if the final step has an extracted result or indicates success
         final_result_text = "Task finished."

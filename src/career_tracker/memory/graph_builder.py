@@ -5,7 +5,7 @@ Pulls from SQLite (relational data) and ChromaDB (unstructured memory).
 import json
 from typing import Dict, Any, List
 
-from career_tracker.ui.utils import _get_db
+from career_tracker.services import _get_db
 from career_tracker.memory.store import get_memory_store, _ALL_COLLECTIONS
 
 def build_knowledge_graph() -> Dict[str, Any]:

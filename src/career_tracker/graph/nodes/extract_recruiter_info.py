@@ -42,7 +42,7 @@ def extract_recruiter_info_node(state: WorkflowState) -> dict:
         user_prompt = EXTRACT_RECRUITER_INFO_USER.format(
             sender=current_email.get("sender", ""),
             subject=current_email.get("subject", ""),
-            body=current_email.get("body_text", "")[:3000],
+            body=current_email.get("body_text", "")[:1500],
         )
 
         result: ExtractedRecruiterInfo = llm.invoke([

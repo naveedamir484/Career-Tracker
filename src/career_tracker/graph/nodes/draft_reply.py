@@ -120,7 +120,7 @@ def draft_reply_node(state: WorkflowState) -> dict:
             if past_emails:
                 history_lines = []
                 for pe in past_emails:
-                    history_lines.append(f"--- On {pe.get('date')} {pe.get('sender')} wrote: ---\n{pe.get('body_text', '')[:1000]}")
+                    history_lines.append(f"--- On {pe.get('date')} {pe.get('sender')} wrote: ---\n{pe.get('body_text', '')[:500]}")
                 thread_history_str = "\n\n".join(history_lines)
     except Exception as e:
         logger.warning("node.draft_reply.thread_fetch_failed", error=str(e))
@@ -143,7 +143,7 @@ def draft_reply_node(state: WorkflowState) -> dict:
             sender=current_email.get("sender", ""),
             subject=current_email.get("subject", ""),
             date=current_email.get("date", ""),
-            body=current_email.get("body_text", "")[:3000],
+            body=current_email.get("body_text", "")[:1500],
             job_info=job_info_str,
             available_resumes=available_resumes,
             available_cover_letters=available_cls,
