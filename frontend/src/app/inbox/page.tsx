@@ -1,19 +1,100 @@
 "use client";
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef, useEffect } from 'react';
 import { useStore } from '@/store';
-import { RefreshCw, Play, Filter, ChevronLeft, ChevronRight, Inbox as InboxIcon } from 'lucide-react';
+import { RefreshCw, Play, Filter, ChevronLeft, ChevronRight, Inbox as InboxIcon, Search, X } from 'lucide-react';
 import { PreviewModal } from '@/components/PreviewModal';
 import { cn } from '@/lib/utils';
 
 const PAGE_SIZE = 50;
 
+const STATUS_OPTIONS = [
+  { value: 'PRE-PROCESSED', label: 'Pre-processed', style: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
+  { value: 'APPROVED', label: 'Approved', style: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
+  { value: 'REJECTED', label: 'Rejected', style: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
+];
+
+function getStatusStyle(status: string) {
+  return STATUS_OPTIONS.find(s => s.value === status)?.style || 'bg-slate-500/10 text-slate-400 border-slate-500/20';
+}
+
+function StatusDropdown({ emailId, currentStatus, onStatusChange }: { emailId: string; currentStatus: string; onStatusChange: (id: string, status: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    if (open) document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, [open]);
+
+  const handleSelect = async (status: string) => {
+    if (status === currentStatus) { setOpen(false); return; }
+    setUpdating(true);
+    try {
+      await axios.patch(`http://localhost:8000/api/emails/${encodeURIComponent(emailId)}/status`, { status });
+      onStatusChange(emailId, status);
+    } catch (err) {
+      console.error('Failed to update status:', err);
+    } finally {
+      setUpdating(false);
+      setOpen(false);
+    }
+  };
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
+        disabled={updating}
+        className={cn(
+          "px-2.5 py-1 rounded-full text-xs font-semibold border transition-all cursor-pointer hover:ring-2 hover:ring-sky-500/30",
+          getStatusStyle(currentStatus),
+          updating && "opacity-50"
+        )}
+      >
+        {updating ? '...' : (currentStatus || 'UNKNOWN')}
+      </button>
+
+      {open && (
+        <div className="absolute right-0 top-full mt-1.5 z-50 bg-slate-900 border border-slate-700 rounded-xl shadow-2xl shadow-black/50 py-1.5 min-w-[160px] animate-in fade-in zoom-in-95 duration-150">
+          {STATUS_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              onClick={(e) => { e.stopPropagation(); handleSelect(opt.value); }}
+              className={cn(
+                "w-full text-left px-3.5 py-2 text-xs font-medium flex items-center gap-2 transition-colors",
+                opt.value === currentStatus
+                  ? "bg-sky-500/10 text-sky-400"
+                  : "text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+              )}
+            >
+              <span className={cn("w-2 h-2 rounded-full shrink-0 border", opt.style)} />
+              {opt.label}
+              {opt.value === currentStatus && (
+                <span className="ml-auto text-[10px] text-sky-500 font-bold">✓</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function Inbox() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [page, setPage] = useState(1);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const setProgress = useStore(state => state.setProgress);
+  const queryClient = useQueryClient();
 
   // Preview modal state
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -22,12 +103,44 @@ export default function Inbox() {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['emails', statusFilter, page],
+    queryKey: ['emails', statusFilter, page, searchQuery],
     queryFn: async () => {
-      const res = await axios.get(`http://localhost:8000/api/emails?status=${statusFilter}&limit=${PAGE_SIZE}&page=${page}`);
+      const params = new URLSearchParams({
+        status: statusFilter,
+        limit: String(PAGE_SIZE),
+        page: String(page),
+      });
+      if (searchQuery) params.set('search', searchQuery);
+      const res = await axios.get(`http://localhost:8000/api/emails?${params.toString()}`);
       return res.data; // { emails: [], total: 0 }
     }
   });
+
+  const handleSearchChange = (val: string) => {
+    setSearchInput(val);
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current);
+    searchTimerRef.current = setTimeout(() => {
+      setSearchQuery(val);
+      setPage(1);
+    }, 350);
+  };
+
+  const clearSearch = () => {
+    setSearchInput('');
+    setSearchQuery('');
+    setPage(1);
+  };
+
+  const handleStatusChange = useCallback((emailId: string, newStatus: string) => {
+    // Optimistically update the cache
+    queryClient.setQueryData(['emails', statusFilter, page, searchQuery], (old: any) => {
+      if (!old) return old;
+      return {
+        ...old,
+        emails: old.emails.map((e: any) => e.id === emailId ? { ...e, status: newStatus } : e)
+      };
+    });
+  }, [queryClient, statusFilter, page, searchQuery]);
 
   const handleSync = async () => {
     setProgress(0.5, 'Syncing emails... Please wait.');
@@ -99,7 +212,28 @@ export default function Inbox() {
           </p>
         </div>
         
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3">
+          {/* Search Bar */}
+          <div className="relative">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="Search by subject..."
+              className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-8 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 w-56 placeholder:text-slate-600 transition-all focus:w-72"
+            />
+            {searchInput && (
+              <button
+                onClick={clearSearch}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 transition-colors"
+              >
+                <X size={14} />
+              </button>
+            )}
+          </div>
+
+          {/* Status Filter */}
           <div className="relative">
             <Filter size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <select 
@@ -111,6 +245,9 @@ export default function Inbox() {
               <option value="APPROVED">Approved</option>
               <option value="REJECTED">Rejected</option>
               <option value="PRE-PROCESSED">Pre-processed</option>
+              <option value="PROCESSED">Processed</option>
+              <option value="UNPROCESSED">Unprocessed</option>
+              <option value="IRRELEVANT">Irrelevant</option>
             </select>
           </div>
 
@@ -170,15 +307,11 @@ export default function Inbox() {
                         {row.subject || '(No Subject)'}
                       </td>
                       <td className="px-6 py-4">
-                        <span className={cn(
-                          "px-2.5 py-1 rounded-full text-xs font-semibold border",
-                          row.status === 'APPROVED' ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/20" :
-                          row.status === 'PRE-PROCESSED' ? "bg-amber-500/10 text-amber-400 border-amber-500/20" :
-                          row.status === 'REJECTED' ? "bg-rose-500/10 text-rose-400 border-rose-500/20" :
-                          "bg-slate-500/10 text-slate-400 border-slate-500/20"
-                        )}>
-                          {row.status || 'UNKNOWN'}
-                        </span>
+                        <StatusDropdown
+                          emailId={row.id}
+                          currentStatus={row.status}
+                          onStatusChange={handleStatusChange}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -186,7 +319,12 @@ export default function Inbox() {
                     <tr>
                       <td colSpan={4} className="px-6 py-24 text-center text-slate-500">
                         <InboxIcon size={48} className="mx-auto mb-4 opacity-20" />
-                        <p>No emails found matching the current filter.</p>
+                        <p>
+                          {searchQuery 
+                            ? `No emails found matching "${searchQuery}".`
+                            : 'No emails found matching the current filter.'
+                          }
+                        </p>
                       </td>
                     </tr>
                   )}

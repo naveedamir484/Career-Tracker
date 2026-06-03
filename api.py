@@ -124,7 +124,7 @@ def get_dashboard():
     }
 
 @app.get("/api/emails")
-def get_emails(status: str = "ALL", limit: int = 50, page: int = 1):
+def get_emails(status: str = "ALL", limit: int = 50, page: int = 1, search: str = ""):
     db = _get_db()
     
     offset = (page - 1) * limit
@@ -132,11 +132,20 @@ def get_emails(status: str = "ALL", limit: int = 50, page: int = 1):
     count_query = "SELECT COUNT(*) as cnt FROM emails"
     query = "SELECT id, date, sender, subject, status FROM emails"
     params = []
+    conditions = []
     
     if status != "ALL":
-        count_query += " WHERE status = ?"
-        query += " WHERE status = ?"
+        conditions.append("status = ?")
         params.append(status)
+    
+    if search.strip():
+        conditions.append("subject LIKE ?")
+        params.append(f"%{search.strip()}%")
+    
+    if conditions:
+        where = " WHERE " + " AND ".join(conditions)
+        count_query += where
+        query += where
         
     count_rows = db.execute(count_query, tuple(params))
     total = count_rows[0]["cnt"] if count_rows else 0
@@ -146,6 +155,20 @@ def get_emails(status: str = "ALL", limit: int = 50, page: int = 1):
     
     rows = db.execute(query, tuple(params))
     return {"emails": rows, "total": total}
+
+from pydantic import BaseModel as BaseModel  # noqa: ensure available
+
+class UpdateEmailStatusRequest(BaseModel):
+    status: str
+
+@app.patch("/api/emails/{email_id}/status")
+def update_email_status(email_id: str, req: UpdateEmailStatusRequest):
+    db = _get_db()
+    valid_statuses = ["UNPROCESSED", "PRE-PROCESSED", "PROCESSED", "APPROVED", "REJECTED", "IRRELEVANT"]
+    if req.status not in valid_statuses:
+        return JSONResponse(status_code=400, content={"error": f"Invalid status. Must be one of: {valid_statuses}"})
+    db.execute("UPDATE emails SET status = ? WHERE id = ?", (req.status, email_id))
+    return {"status": "success", "new_status": req.status}
 
 @app.get("/api/approvals/sent_mail")
 def get_sent_mail_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
