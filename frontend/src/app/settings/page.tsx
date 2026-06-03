@@ -3,7 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { useState, useEffect, useRef } from 'react';
-import { Save, Server, Key, User, Briefcase, Link as LinkIcon, CheckCircle2, AlertCircle, Upload, FileText, Loader2 } from 'lucide-react';
+import { Save, Server, Key, User, Briefcase, Link as LinkIcon, CheckCircle2, AlertCircle, Upload, FileText, Loader2, Settings as SettingsIcon } from 'lucide-react';
 
 export default function Settings() {
   const queryClient = useQueryClient();
@@ -18,7 +18,7 @@ export default function Settings() {
   });
 
   // Settings State
-  const [settings, setSettings] = useState({ api_key: '', api_base: '', model: '', poll_interval: '' });
+  const [settings, setSettings] = useState({ api_key: '', api_base: '', model: '', poll_interval: '', cache_ttl: '' });
   const { data: settingsData, isLoading: settingsLoading } = useQuery({
     queryKey: ['settings', 'config'],
     queryFn: async () => {
@@ -33,7 +33,8 @@ export default function Settings() {
         api_key: settingsData.api_key || '',
         api_base: settingsData.api_base || 'https://api.openai.com/v1',
         model: settingsData.model || 'gpt-4o-mini',
-        poll_interval: settingsData.poll_interval || '300'
+        poll_interval: settingsData.poll_interval || '300',
+        cache_ttl: settingsData.cache_ttl || '60'
       });
     }
   }, [settingsData]);
@@ -109,8 +110,8 @@ export default function Settings() {
         linkedin_url: profileRawData.linkedin_url || '',
         github_url: profileRawData.github_url || '',
         portfolio_url: profileRawData.portfolio_url || '',
-        skills: profileRawData.skills?.join(', ') || '',
-        target_roles: profileRawData.target_roles?.join(', ') || ''
+        skills: profileRawData.skills_str || '',
+        target_roles: profileRawData.target_roles_str || '',
       });
     }
   }, [profileRawData]);
@@ -121,124 +122,108 @@ export default function Settings() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings', 'profile'] });
-      queryClient.invalidateQueries({ queryKey: ['settings', 'status'] });
       alert("Profile saved successfully!");
     }
   });
 
   return (
-    <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 pb-12">
-      <div className="mb-8">
-        <h2 className="text-3xl font-light tracking-wide text-sky-400" style={{ fontFamily: 'Georgia, serif' }}>
-          Settings & Profile
+    <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 h-full overflow-y-auto pr-2 pb-10 scrollbar-thin scrollbar-thumb-slate-700 scrollbar-track-transparent">
+      
+      <div className="mb-6">
+        <h2 className="text-3xl font-light tracking-wide text-indigo-400 flex items-center gap-3" style={{ fontFamily: 'Georgia, serif' }}>
+          <SettingsIcon className="text-indigo-500" />
+          Settings
         </h2>
-        <p className="text-sm text-slate-400 mt-1">
-          Configure your LLM integration and build your context profile
-        </p>
+        <p className="text-sm text-slate-400 mt-1">Configure your LLM provider, background polling, UI cache TTL, and personal profile.</p>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
         
-        {/* Left Column: System & App Settings */}
+        {/* Left Column */}
         <div className="lg:col-span-5 space-y-8">
-          
-          {/* System Status */}
-          <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-black/20">
-            <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-900/50 flex items-center gap-2">
-              <Server size={18} className="text-indigo-400" />
-              <h3 className="font-semibold text-slate-200">System Setup Status</h3>
-            </div>
-            <div className="p-6">
-              {statusLoading ? (
-                <div className="animate-pulse space-y-3">
-                  <div className="h-4 bg-slate-800 rounded w-full"></div>
-                  <div className="h-4 bg-slate-800 rounded w-5/6"></div>
-                  <div className="h-4 bg-slate-800 rounded w-4/6"></div>
-                </div>
-              ) : (
-                <div className="space-y-3 font-mono text-sm">
-                  {statusData?.status_text?.split('\n').map((line: string, i: number) => {
-                    const isOk = line.includes('[OK]');
-                    return (
-                      <div key={i} className="flex items-start gap-2">
-                        {isOk ? (
-                          <CheckCircle2 size={16} className="text-emerald-500 mt-0.5 shrink-0" />
-                        ) : (
-                          <AlertCircle size={16} className="text-amber-500 mt-0.5 shrink-0" />
-                        )}
-                        <span className={isOk ? 'text-slate-300' : 'text-slate-400'}>
-                          {line.replace('[OK]', '').replace('[!!]', '').trim()}
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
+
+        {/* API Configuration */}
+        <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-xl shadow-black/20">
+          <div className="px-5 py-4 border-b border-slate-800/80 bg-slate-900/50 flex items-center gap-2">
+            <Server size={18} className="text-sky-400" />
+            <h3 className="font-semibold text-sm uppercase tracking-wider text-slate-200">API Configuration</h3>
           </div>
-
-          {/* Application Settings */}
-          <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-black/20">
-            <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-900/50 flex items-center gap-2">
-              <Key size={18} className="text-sky-400" />
-              <h3 className="font-semibold text-slate-200">API Configuration (.env)</h3>
-            </div>
-            <div className="p-6 space-y-5">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">OpenAI API Key</label>
-                <input 
-                  type="password" 
-                  value={settings.api_key}
-                  onChange={(e) => setSettings({...settings, api_key: e.target.value})}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-                  placeholder="sk-..."
-                />
+          <div className="p-5 space-y-4">
+            {settingsLoading ? (
+              <div className="animate-pulse space-y-4">
+                <div className="h-10 bg-slate-800/50 rounded-lg"></div>
+                <div className="h-10 bg-slate-800/50 rounded-lg"></div>
               </div>
-              
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">API Base URL</label>
-                <input 
-                  type="text" 
-                  value={settings.api_base}
-                  onChange={(e) => setSettings({...settings, api_base: e.target.value})}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-                  placeholder="https://api.openai.com/v1"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-4">
+            ) : (
+              <>
                 <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">LLM Model</label>
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wide">OpenAI API Key</label>
                   <input 
-                    type="text" 
-                    value={settings.model}
-                    onChange={(e) => setSettings({...settings, model: e.target.value})}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-                    placeholder="gpt-4o-mini"
+                    type="password" 
+                    value={settings.api_key}
+                    onChange={e => setSettings({...settings, api_key: e.target.value})}
+                    placeholder="sk-..."
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
                   />
                 </div>
-                <div className="space-y-1.5">
-                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">Poll Interval (s)</label>
-                  <input 
-                    type="number" 
-                    value={settings.poll_interval}
-                    onChange={(e) => setSettings({...settings, poll_interval: e.target.value})}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
-                  />
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-slate-400 uppercase tracking-wide">API Base URL</label>
+                    <input 
+                      type="text" 
+                      value={settings.api_base}
+                      onChange={e => setSettings({...settings, api_base: e.target.value})}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-slate-400 uppercase tracking-wide">Model</label>
+                    <input 
+                      type="text" 
+                      value={settings.model}
+                      onChange={e => setSettings({...settings, model: e.target.value})}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                    />
+                  </div>
                 </div>
-              </div>
-            </div>
-            <div className="px-6 py-4 bg-slate-900/30 border-t border-slate-800 flex justify-end">
-              <button 
-                onClick={() => updateSettingsMutation.mutate(settings)}
-                disabled={updateSettingsMutation.isPending}
-                className="flex items-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm transition-colors disabled:opacity-50"
-              >
-                <Save size={16} />
-                {updateSettingsMutation.isPending ? 'Saving...' : 'Save Configuration'}
-              </button>
-            </div>
+                <div className="grid grid-cols-2 gap-4">
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-slate-400 uppercase tracking-wide flex items-center justify-between">
+                      Background Poll Interval
+                      <span className="text-[10px] lowercase opacity-60">(seconds)</span>
+                    </label>
+                    <input 
+                      type="number" 
+                      value={settings.poll_interval}
+                      onChange={e => setSettings({...settings, poll_interval: e.target.value})}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-slate-400 uppercase tracking-wide flex items-center justify-between">
+                      UI Cache TTL
+                      <span className="text-[10px] lowercase opacity-60">(seconds)</span>
+                    </label>
+                    <input 
+                      type="number" 
+                      value={settings.cache_ttl}
+                      onChange={e => setSettings({...settings, cache_ttl: e.target.value})}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                    />
+                  </div>
+                </div>
+                <button 
+                  onClick={() => updateSettingsMutation.mutate(settings)}
+                  disabled={updateSettingsMutation.isPending}
+                  className="w-full bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg px-4 py-2.5 text-sm font-medium transition-colors flex items-center justify-center gap-2 mt-2"
+                >
+                  <Save size={16} />
+                  {updateSettingsMutation.isPending ? 'Saving...' : 'Save Configuration'}
+                </button>
+              </>
+            )}
           </div>
+        </div>
 
           {/* File Uploads */}
           <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-black/20">

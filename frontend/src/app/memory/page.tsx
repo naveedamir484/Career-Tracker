@@ -1,19 +1,13 @@
 "use client";
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { useState } from 'react';
-import { BrainCircuit, Database, MessageSquare, Briefcase, FileCheck, Calendar, X, Activity } from 'lucide-react';
-
-const NODE_POSITIONS = {
-  center: { top: '50%', left: '50%' },
-  approved_responses: { top: '20%', left: '25%' },
-  successful_applications: { top: '20%', left: '75%' },
-  recruiter_conversations: { top: '80%', left: '25%' },
-  interview_invitations: { top: '80%', left: '75%' }
-};
+import { BrainCircuit, Database, MessageSquare, Briefcase, FileCheck, Calendar, X, Activity, Send, Globe } from 'lucide-react';
 
 const ICONS: Record<string, any> = {
+  user_preferences: BrainCircuit,
+  agentic_automation: Globe,
   approved_responses: FileCheck,
   successful_applications: Briefcase,
   recruiter_conversations: MessageSquare,
@@ -22,6 +16,8 @@ const ICONS: Record<string, any> = {
 };
 
 const DISPLAY_NAMES: Record<string, string> = {
+  user_preferences: "User Instructions",
+  agentic_automation: "Web Automation",
   approved_responses: "Approved Responses",
   successful_applications: "Successful Apps",
   recruiter_conversations: "Recruiter Comms",
@@ -29,7 +25,21 @@ const DISPLAY_NAMES: Record<string, string> = {
 };
 
 export default function MemoryGraph() {
+  const queryClient = useQueryClient();
   const [selectedCollection, setSelectedCollection] = useState<string | null>(null);
+  const [newPreference, setNewPreference] = useState('');
+
+  // Fetch settings to get UI Cache TTL
+  const { data: settings } = useQuery({
+    queryKey: ['settings', 'config'],
+    queryFn: async () => {
+      const res = await axios.get('http://localhost:8000/api/settings');
+      return res.data;
+    },
+    staleTime: 60000 // Cache settings for 1 minute
+  });
+
+  const cacheTtlMs = settings?.cache_ttl ? parseInt(settings.cache_ttl, 10) * 1000 : 60000;
 
   // Fetch stats for all collections
   const { data: statsData, isLoading: statsLoading } = useQuery({
@@ -38,7 +48,8 @@ export default function MemoryGraph() {
       const res = await axios.get('http://localhost:8000/api/memory');
       return res.data.collections;
     },
-    refetchInterval: 10000 // Refresh every 10s
+    refetchInterval: cacheTtlMs,
+    staleTime: cacheTtlMs
   });
 
   // Fetch detailed items when a node is selected
@@ -49,14 +60,42 @@ export default function MemoryGraph() {
       const res = await axios.get(`http://localhost:8000/api/memory/${selectedCollection}`);
       return res.data.items;
     },
-    enabled: !!selectedCollection
+    enabled: !!selectedCollection,
+    staleTime: cacheTtlMs
   });
+
+  const addMemoryItemMutation = useMutation({
+    mutationFn: async ({ content, collection }: { content: string, collection: string }) => {
+      const res = await axios.post(`http://localhost:8000/api/memory/${collection}`, { content, category: 'general' });
+      return res.data;
+    },
+    onSuccess: (_, variables) => {
+      setNewPreference('');
+      queryClient.invalidateQueries({ queryKey: ['memory', 'items', variables.collection] });
+      queryClient.invalidateQueries({ queryKey: ['memory', 'stats'] });
+    }
+  });
+
+  // Dynamic Orbital Mathematics
+  const calculateOrbit = (index: number, total: number) => {
+    // Start from top (-90 degrees)
+    const radius = 35; // orbit distance percentage
+    const angle = (index / total) * 2 * Math.PI - (Math.PI / 2);
+    
+    return {
+      left: `${50 + radius * Math.cos(angle)}%`,
+      top: `${50 + radius * Math.sin(angle)}%`
+    };
+  };
 
   const getCount = (name: string) => {
     if (!statsData) return 0;
     const stat = statsData.find((s: any) => s.name === name);
     return stat ? stat.count : 0;
   };
+
+  // Only consider satellite nodes (everything from statsData)
+  const totalNodes = statsData ? statsData.length : 0;
 
   return (
     <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 h-[calc(100vh-8rem)] flex flex-col">
@@ -80,25 +119,29 @@ export default function MemoryGraph() {
           
           {/* SVG Connecting Lines */}
           <svg className="absolute inset-0 w-full h-full pointer-events-none z-0">
-            {Object.keys(NODE_POSITIONS).filter(k => k !== 'center').map(key => (
-              <line 
-                key={key}
-                x1="50%" 
-                y1="50%" 
-                x2={NODE_POSITIONS[key as keyof typeof NODE_POSITIONS].left} 
-                y2={NODE_POSITIONS[key as keyof typeof NODE_POSITIONS].top} 
-                stroke={selectedCollection === key ? "#60a5fa" : "#334155"} 
-                strokeWidth={selectedCollection === key ? "3" : "1.5"}
-                strokeDasharray={selectedCollection === key ? "none" : "4 4"}
-                className="transition-all duration-300"
-              />
-            ))}
+            {statsData && statsData.map((stat: any, index: number) => {
+              const pos = calculateOrbit(index, totalNodes);
+              const isSelected = selectedCollection === stat.name;
+              return (
+                <line 
+                  key={stat.name}
+                  x1="50%" 
+                  y1="50%" 
+                  x2={pos.left} 
+                  y2={pos.top} 
+                  stroke={isSelected ? "#60a5fa" : "#334155"} 
+                  strokeWidth={isSelected ? "3" : "1.5"}
+                  strokeDasharray={isSelected ? "none" : "4 4"}
+                  className="transition-all duration-1000 ease-in-out"
+                />
+              );
+            })}
           </svg>
 
           {/* Central Brain Node */}
           <div 
             className="absolute z-10 flex flex-col items-center justify-center transform -translate-x-1/2 -translate-y-1/2 cursor-default"
-            style={{ top: NODE_POSITIONS.center.top, left: NODE_POSITIONS.center.left }}
+            style={{ top: '50%', left: '50%' }}
           >
             <div className="w-24 h-24 rounded-full bg-indigo-500/10 border-2 border-indigo-500 flex items-center justify-center shadow-[0_0_30px_-5px_rgba(99,102,241,0.4)] relative">
               <BrainCircuit size={40} className="text-indigo-400 animate-pulse" />
@@ -113,9 +156,8 @@ export default function MemoryGraph() {
           </div>
 
           {/* Satellite Memory Nodes */}
-          {statsData && statsData.map((stat: any) => {
-            const pos = NODE_POSITIONS[stat.name as keyof typeof NODE_POSITIONS];
-            if (!pos) return null;
+          {statsData && statsData.map((stat: any, index: number) => {
+            const pos = calculateOrbit(index, totalNodes);
             const Icon = ICONS[stat.name] || Database;
             const isSelected = selectedCollection === stat.name;
             const hasData = stat.count > 0;
@@ -124,10 +166,10 @@ export default function MemoryGraph() {
               <div 
                 key={stat.name}
                 onClick={() => setSelectedCollection(stat.name)}
-                className={`absolute z-10 flex flex-col items-center justify-center transform -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-all duration-300 hover:scale-110 ${!hasData && !isSelected ? 'opacity-50' : 'opacity-100'}`}
+                className={`absolute z-10 flex flex-col items-center justify-center transform -translate-x-1/2 -translate-y-1/2 cursor-pointer transition-all duration-1000 ease-in-out hover:scale-110 ${!hasData && !isSelected ? 'opacity-50 hover:opacity-100' : 'opacity-100'}`}
                 style={{ top: pos.top, left: pos.left }}
               >
-                <div className={`w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg transition-all duration-300 relative ${isSelected ? 'bg-sky-500/20 border-2 border-sky-400 shadow-sky-500/20' : 'bg-slate-800 border border-slate-600 hover:border-slate-400'}`}>
+                <div className={`w-16 h-16 rounded-2xl flex items-center justify-center shadow-lg transition-all duration-300 relative ${isSelected ? 'bg-sky-500/20 border-2 border-sky-400 shadow-sky-500/20 scale-110' : 'bg-slate-800 border border-slate-600 hover:border-slate-400'}`}>
                   <Icon size={24} className={isSelected ? 'text-sky-400' : 'text-slate-300'} />
                   
                   {/* Count Badge */}
@@ -135,7 +177,7 @@ export default function MemoryGraph() {
                     {stat.count}
                   </div>
                 </div>
-                <div className={`mt-3 text-xs font-medium px-3 py-1 rounded-full border backdrop-blur-sm text-center w-max ${isSelected ? 'text-sky-300 bg-sky-900/30 border-sky-800/50' : 'text-slate-300 bg-slate-900/80 border-slate-700/50'}`}>
+                <div className={`mt-3 text-xs font-medium px-3 py-1 rounded-full border backdrop-blur-sm text-center w-max transition-all duration-300 ${isSelected ? 'text-sky-300 bg-sky-900/30 border-sky-800/50' : 'text-slate-300 bg-slate-900/80 border-slate-700/50'}`}>
                   {DISPLAY_NAMES[stat.name] || stat.name}
                 </div>
               </div>
@@ -149,7 +191,7 @@ export default function MemoryGraph() {
             <div className="px-5 py-4 border-b border-slate-800/80 bg-slate-900/80 flex items-center justify-between sticky top-0 z-10 backdrop-blur-md">
               <div className="flex items-center gap-2 text-sky-400">
                 {(() => { const Icon = ICONS[selectedCollection] || Database; return <Icon size={18} />; })()}
-                <h3 className="font-semibold text-sm uppercase tracking-wider">{DISPLAY_NAMES[selectedCollection]}</h3>
+                <h3 className="font-semibold text-sm uppercase tracking-wider">{DISPLAY_NAMES[selectedCollection] || selectedCollection}</h3>
               </div>
               <button 
                 onClick={() => setSelectedCollection(null)}
@@ -163,9 +205,36 @@ export default function MemoryGraph() {
               <div className="mb-6 bg-sky-950/20 border border-sky-900/30 rounded-lg p-3 flex items-start gap-3">
                 <Activity size={16} className="text-sky-400 mt-0.5 shrink-0" />
                 <p className="text-xs text-sky-200/70 leading-relaxed">
-                  Displaying up to 15 recent vector embeddings from the <strong>{selectedCollection}</strong> ChromaDB collection. The agent performs semantic similarity searches against this data.
+                  Displaying up to 15 recent vector embeddings from the <strong>{selectedCollection}</strong> ChromaDB collection.
                 </p>
               </div>
+
+              {/* Allow manual input for instruction collections */}
+              {(selectedCollection === 'user_preferences' || selectedCollection === 'agentic_automation') && (
+                <div className="mb-6 flex gap-2">
+                  <input 
+                    type="text" 
+                    value={newPreference}
+                    onChange={(e) => setNewPreference(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && newPreference.trim()) {
+                        addMemoryItemMutation.mutate({ content: newPreference, collection: selectedCollection });
+                      }
+                    }}
+                    className="flex-1 bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-sm text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 placeholder:text-slate-500"
+                    placeholder={selectedCollection === 'user_preferences' ? "E.g. Always use a casual tone..." : "E.g. Click 'Easy Apply' first on LinkedIn..."}
+                  />
+                  <button 
+                    onClick={() => {
+                      if (newPreference.trim()) addMemoryItemMutation.mutate({ content: newPreference, collection: selectedCollection });
+                    }}
+                    disabled={addMemoryItemMutation.isPending || !newPreference.trim()}
+                    className="bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 p-2 rounded-lg transition-colors flex items-center justify-center shrink-0"
+                  >
+                    <Send size={18} />
+                  </button>
+                </div>
+              )}
 
               {itemsLoading ? (
                 <div className="space-y-4">

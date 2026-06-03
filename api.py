@@ -442,6 +442,7 @@ class SettingsRequest(BaseModel):
     api_base: str
     model: str
     poll_interval: str
+    cache_ttl: str = "60"
 
 class ProfileRequest(BaseModel):
     name: str
@@ -456,13 +457,13 @@ class ProfileRequest(BaseModel):
 @app.get("/api/settings")
 def get_settings_endpoint():
     from career_tracker.ui.settings_logic import load_settings
-    key, base, model, poll, msg = load_settings()
-    return {"api_key": key, "api_base": base, "model": model, "poll_interval": poll, "message": msg}
+    key, base, model, poll, cache_ttl, msg = load_settings()
+    return {"api_key": key, "api_base": base, "model": model, "poll_interval": poll, "cache_ttl": cache_ttl, "message": msg}
 
 @app.post("/api/settings")
 def update_settings_endpoint(req: SettingsRequest):
     from career_tracker.ui.settings_logic import save_settings
-    msg = save_settings(req.api_key, req.api_base, req.model, req.poll_interval)
+    msg = save_settings(req.api_key, req.api_base, req.model, req.poll_interval, req.cache_ttl)
     return {"status": "success", "message": msg}
 
 @app.get("/api/profile")
@@ -575,6 +576,30 @@ def get_memory_items(collection_name: str, limit: int = 15):
         return {"items": items}
     except Exception as e:
         return {"error": str(e)}
+
+class PreferenceRequest(BaseModel):
+    content: str
+    category: str = "general"
+
+@app.post("/api/memory/{collection_name}")
+def add_memory_item(collection_name: str, req: PreferenceRequest):
+    import uuid
+    from career_tracker.memory.store import get_memory_store, _ALL_COLLECTIONS
+    if collection_name not in _ALL_COLLECTIONS:
+        return JSONResponse(status_code=400, content={"error": "Invalid collection name"})
+
+    store = get_memory_store()
+    doc_id = str(uuid.uuid4())
+    try:
+        store.save(
+            collection=collection_name,
+            doc_id=doc_id,
+            content=req.content,
+            metadata={"category": req.category, "source": "manual_entry"}
+        )
+        return {"status": "success", "id": doc_id}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 if __name__ == "__main__":
     uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=True)

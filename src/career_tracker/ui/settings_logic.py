@@ -43,11 +43,12 @@ def load_settings():
         values.get("OPENAI_API_BASE", "https://api.openai.com/v1"),
         values.get("LLM_MODEL", "gpt-4o-mini"),
         values.get("EMAIL_POLL_INTERVAL_SECONDS", "300"),
+        values.get("UI_CACHE_TTL_SECONDS", "60"),
         "Settings loaded."
     )
 
 
-def save_settings(api_key, api_base, model, poll_interval):
+def save_settings(api_key, api_base, model, poll_interval, cache_ttl="60"):
     """Write updated settings to .env."""
     env_path = ROOT / ".env"
     if not env_path.exists():
@@ -66,6 +67,7 @@ def save_settings(api_key, api_base, model, poll_interval):
         "OPENAI_API_BASE": api_base,
         "LLM_MODEL": model,
         "EMAIL_POLL_INTERVAL_SECONDS": poll_interval,
+        "UI_CACHE_TTL_SECONDS": cache_ttl,
     }
 
     new_lines = []

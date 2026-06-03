@@ -130,6 +130,9 @@ Guidelines:
 8. Do NOT fabricate qualifications or experience.
 9. ALWAYS generate a full draft body, EVEN IF the sender appears to be an automated or 'no-reply' address. The user will manually review and decide whether to send it.
 
+User Preferences & Instructions:
+{user_preferences}
+
 Context from similar past responses (if available):
 {similar_responses}
 

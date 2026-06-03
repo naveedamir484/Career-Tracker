@@ -77,6 +77,10 @@ class Settings(BaseSettings):
 
     # ── Embedding ────────────────────────────────────────────────────────
     embedding_model: str = Field(default="all-MiniLM-L6-v2")
+    
+    # ── UI ───────────────────────────────────────────────────────────────
+    ui_cache_ttl_seconds: int = Field(default=60, ge=1, le=3600,
+        description="Time-to-live for UI cache queries in seconds")
 
     # ── Helpers ──────────────────────────────────────────────────────────
 

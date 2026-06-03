@@ -71,7 +71,21 @@ def draft_reply_node(state: WorkflowState) -> dict:
     except Exception as e:
         logger.warning("node.draft_reply.memory_search_failed", error=str(e))
 
-    # 2. List available documents
+    # 2. Search for User Preferences
+    user_preferences = "No specific instructions."
+    try:
+        from career_tracker.memory.store import USER_PREFERENCES
+        pref_results = store.search(
+            collection=USER_PREFERENCES,
+            query="all instructions",
+            n_results=10,
+        )
+        if pref_results:
+            user_preferences = "\n".join(f"- {r['content']}" for r in pref_results)
+    except Exception as e:
+        logger.warning("node.draft_reply.preference_search_failed", error=str(e))
+
+    # 3. List available documents
     try:
         resumes = list_resumes()
         available_resumes = "\n".join(f"- {r['filename']}" for r in resumes) or "No resumes available"
@@ -119,6 +133,7 @@ def draft_reply_node(state: WorkflowState) -> dict:
         job_info_str = json.dumps(job_info, indent=2, default=str) if job_info else "Not extracted"
 
         system_prompt = DRAFT_REPLY_SYSTEM.format(
+            user_preferences=user_preferences,
             similar_responses=similar_responses or "No similar past responses found.",
             user_profile=user_profile or "No user profile configured.",
         )
