@@ -210,6 +210,11 @@ def _send_approval_immediately(approval_id: str, attach_cv: bool = False) -> str
             if cv_path.exists():
                 attachment_path = str(cv_path)
 
+        # Determine sender_email
+        sender_email = p.get("receiver_email")
+        if not sender_email:
+            sender_email = p.get("email_recipient")
+
         # Send immediately via Gmail
         from career_tracker.mcp_servers.gmail_server import send_email
         send_result = send_email(
@@ -218,6 +223,7 @@ def _send_approval_immediately(approval_id: str, attach_cv: bool = False) -> str
             body=body,
             reply_to_message_id=reply_to,
             attachment_path=attachment_path,
+            sender_email=sender_email,
         )
         
         # Save to semantic memory for context

@@ -124,13 +124,13 @@ def get_dashboard():
     }
 
 @app.get("/api/emails")
-def get_emails(status: str = "ALL", limit: int = 50, page: int = 1, search: str = ""):
+def get_emails(status: str = "ALL", limit: int = 50, page: int = 1, search: str = "", account: str = "ALL"):
     db = _get_db()
     
     offset = (page - 1) * limit
     
     count_query = "SELECT COUNT(*) as cnt FROM emails"
-    query = "SELECT id, date, sender, subject, status, labels FROM emails"
+    query = "SELECT id, date, sender, recipient, subject, status, labels FROM emails"
     params = []
     conditions = []
     
@@ -141,6 +141,10 @@ def get_emails(status: str = "ALL", limit: int = 50, page: int = 1, search: str 
     if search.strip():
         conditions.append("subject LIKE ?")
         params.append(f"%{search.strip()}%")
+        
+    if account and account != "ALL":
+        conditions.append("recipient = ?")
+        params.append(account)
     
     if conditions:
         where = " WHERE " + " AND ".join(conditions)
@@ -171,7 +175,7 @@ def update_email_status(email_id: str, req: UpdateEmailStatusRequest):
     return {"status": "success", "new_status": req.status}
 
 @app.get("/api/approvals/sent_mail")
-def get_sent_mail_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
+def get_sent_mail_approvals(status: str = "PENDING_APPROVAL", limit: int = 50, account: str = "ALL"):
     db = _get_db()
     
     query = "SELECT id, created_at, action_type, status, payload FROM approval_queue WHERE action_type IN ('sent_mail', 'send_email')"
@@ -181,6 +185,11 @@ def get_sent_mail_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
         query += " AND status = ?"
         params.append(status)
         
+    if account and account != "ALL":
+        # Using SQLite json_extract to filter by receiver_email in payload
+        query += " AND json_extract(payload, '$.receiver_email') = ?"
+        params.append(account)
+        
     query += " ORDER BY created_at DESC LIMIT ?"
     params.append(limit)
     
@@ -188,7 +197,7 @@ def get_sent_mail_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
     return {"approvals": rows}
 
 @app.get("/api/approvals/agent_apply")
-def get_agent_apply_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
+def get_agent_apply_approvals(status: str = "PENDING_APPROVAL", limit: int = 50, account: str = "ALL"):
     import os
     db = _get_db()
     
@@ -198,6 +207,10 @@ def get_agent_apply_approvals(status: str = "PENDING_APPROVAL", limit: int = 50)
     if status != "ALL":
         query += " AND status = ?"
         params.append(status)
+        
+    if account and account != "ALL":
+        query += " AND json_extract(payload, '$.receiver_email') = ?"
+        params.append(account)
         
     query += " ORDER BY created_at DESC LIMIT ?"
     params.append(limit)
@@ -646,6 +659,50 @@ class ProfileRequest(BaseModel):
     portfolio_url: str
     skills: str
     target_roles: str
+
+@app.get("/api/settings/gmail/accounts")
+def get_gmail_accounts():
+    from career_tracker.mcp_servers.gmail_server import get_all_authenticated_accounts
+    accounts = get_all_authenticated_accounts()
+    return {"accounts": accounts}
+
+@app.post("/api/settings/gmail/auth")
+def auth_gmail_account():
+    from career_tracker.mcp_servers.gmail_server import _get_gmail_service
+    try:
+        # Trigger auth for a new account by passing None and ensuring it forces flow if legacy is not meant to be reused
+        # However, _get_gmail_service() with no args tries to use existing token.
+        # Let's force an auth flow here directly.
+        from career_tracker.config import get_settings
+        from google_auth_oauthlib.flow import InstalledAppFlow
+        from googleapiclient.discovery import build
+        from pathlib import Path
+        import logging
+        
+        settings = get_settings()
+        creds_path = settings.resolve_path(settings.gmail_credentials_path)
+        scopes = settings.gmail_scopes
+        
+        if not creds_path.exists():
+            return JSONResponse(status_code=400, content={"error": "Missing credentials.json"})
+            
+        flow = InstalledAppFlow.from_client_secrets_file(str(creds_path), scopes)
+        creds = flow.run_local_server(port=0)
+        
+        temp_service = build("gmail", "v1", credentials=creds)
+        profile = temp_service.users().getProfile(userId="me").execute()
+        new_email = profile.get("emailAddress")
+        
+        if new_email:
+            tokens_dir = settings.resolve_path(Path("data/tokens"))
+            tokens_dir.mkdir(parents=True, exist_ok=True)
+            token_path = tokens_dir / f"{new_email}.json"
+            token_path.write_text(creds.to_json())
+            return {"status": "success", "email": new_email}
+        else:
+            return JSONResponse(status_code=500, content={"error": "Could not extract email address"})
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 @app.get("/api/settings")
 def get_settings_endpoint():

@@ -103,6 +103,8 @@ def human_approval_node(state: WorkflowState) -> dict:
     category = classification.get("category") if classification else None
 
     # ── Determine action type and payload ────────────────────────────────────
+    receiver_email = current_email.get("receiver_email", current_email.get("recipient", "")) if current_email else ""
+
     if draft_reply:
         # An LLM-generated draft exists → this is a send-mail action
         action_type = "sent_mail"
@@ -111,6 +113,7 @@ def human_approval_node(state: WorkflowState) -> dict:
             "classification": classification,
             "suggested_resume": state.get("suggested_resume"),
             "suggested_cover_letter": state.get("suggested_cover_letter"),
+            "receiver_email": receiver_email,
         }
 
     elif category == "APPLY_JOB" and not draft_reply:
@@ -129,6 +132,7 @@ def human_approval_node(state: WorkflowState) -> dict:
             "email_sender": current_email.get("sender", "") if current_email else "",
             "email_body": email_body,
             "apply_url": apply_url,
+            "receiver_email": receiver_email,
         }
 
     elif category == "REPLY_RECRUITER" and not draft_reply:
@@ -142,6 +146,7 @@ def human_approval_node(state: WorkflowState) -> dict:
             "email_subject": current_email.get("subject", "") if current_email else "",
             "email_sender": current_email.get("sender", "") if current_email else "",
             "email_body": current_email.get("body_text", "") if current_email else "",
+            "receiver_email": receiver_email,
         }
 
     elif classification and category == "HUMAN_REVIEW":
@@ -151,6 +156,7 @@ def human_approval_node(state: WorkflowState) -> dict:
             "email_sender": current_email.get("sender", "") if current_email else "",
             "email_body_preview": (current_email.get("body_text", "")[:500] if current_email else ""),
             "classification": classification,
+            "receiver_email": receiver_email,
         }
 
     else:
@@ -159,6 +165,7 @@ def human_approval_node(state: WorkflowState) -> dict:
             "classification": classification,
             "job_info": state.get("job_info"),
             "recruiter_info": state.get("recruiter_info"),
+            "receiver_email": receiver_email,
         }
 
     # ── Create and persist the approval action ────────────────────────────────

@@ -3,7 +3,7 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { useState, useEffect, useRef } from 'react';
-import { Save, Server, Key, User, Briefcase, Link as LinkIcon, CheckCircle2, AlertCircle, Upload, FileText, Loader2, Settings as SettingsIcon } from 'lucide-react';
+import { Save, Server, Key, User, Briefcase, Link as LinkIcon, CheckCircle2, AlertCircle, Upload, FileText, Loader2, Settings as SettingsIcon, Mail, Plus } from 'lucide-react';
 
 export default function Settings() {
   const queryClient = useQueryClient();
@@ -14,6 +14,29 @@ export default function Settings() {
     queryFn: async () => {
       const res = await axios.get('http://localhost:8000/api/setup/status');
       return res.data;
+    }
+  });
+
+  // Gmail Accounts State
+  const { data: gmailAccountsData, isLoading: gmailAccountsLoading } = useQuery({
+    queryKey: ['settings', 'gmailAccounts'],
+    queryFn: async () => {
+      const res = await axios.get('http://localhost:8000/api/settings/gmail/accounts');
+      return res.data.accounts || [];
+    }
+  });
+
+  const addGmailAccountMutation = useMutation({
+    mutationFn: async () => {
+      const res = await axios.post('http://localhost:8000/api/settings/gmail/auth');
+      return res.data;
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['settings', 'gmailAccounts'] });
+      alert(`Successfully connected ${data.email}`);
+    },
+    onError: (err: any) => {
+      alert(err.response?.data?.error || 'Failed to authenticate Gmail account');
     }
   });
 
@@ -221,6 +244,44 @@ export default function Settings() {
                   {updateSettingsMutation.isPending ? 'Saving...' : 'Save Configuration'}
                 </button>
               </>
+            )}
+          </div>
+        </div>
+
+        {/* Gmail Accounts */}
+        <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-black/20">
+          <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-900/50 flex items-center gap-2">
+            <Mail size={18} className="text-red-400" />
+            <h3 className="font-semibold text-slate-200">Connected Gmail Accounts</h3>
+          </div>
+          <div className="p-6 space-y-4">
+            <p className="text-xs text-slate-400">Emails fetched from these accounts will appear in your Inbox. The agent will reply using the account that received the original email.</p>
+            {gmailAccountsLoading ? (
+              <div className="animate-pulse space-y-2">
+                <div className="h-10 bg-slate-800/50 rounded-lg"></div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {gmailAccountsData && gmailAccountsData.length > 0 ? (
+                  gmailAccountsData.map((account: string, idx: number) => (
+                    <div key={idx} className="flex items-center gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3">
+                      <CheckCircle2 size={16} className="text-emerald-500" />
+                      <span className="text-sm text-slate-200 font-medium">{account === "legacy" ? "Legacy Default Account" : account}</span>
+                    </div>
+                  ))
+                ) : (
+                  <p className="text-sm text-slate-500">No accounts connected yet.</p>
+                )}
+                
+                <button 
+                  onClick={() => addGmailAccountMutation.mutate()}
+                  disabled={addGmailAccountMutation.isPending}
+                  className="w-full mt-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-4 py-2.5 rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                >
+                  {addGmailAccountMutation.isPending ? <Loader2 size={16} className="animate-spin" /> : <Plus size={16} />}
+                  Add Gmail Account
+                </button>
+              </div>
             )}
           </div>
         </div>

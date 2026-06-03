@@ -30,7 +30,23 @@ logger = structlog.get_logger(__name__)
 mcp = FastMCP("GmailToolServer")
 
 
-def _get_gmail_service():
+def get_all_authenticated_accounts() -> list[str]:
+    settings = get_settings()
+    tokens_dir = settings.resolve_path(Path("data/tokens"))
+    
+    accounts = []
+    if tokens_dir.exists():
+        for f in tokens_dir.glob("*.json"):
+            accounts.append(f.stem)
+            
+    # Always check for legacy token.json and append if it exists
+    legacy_token = settings.resolve_path(settings.gmail_token_path)
+    if legacy_token.exists():
+        accounts.append("legacy")
+            
+    return accounts
+
+def _get_gmail_service(email_address: str = None):
     """Build and return an authenticated Gmail API service.
 
     Handles the OAuth2 flow:
@@ -45,13 +61,31 @@ def _get_gmail_service():
 
     settings = get_settings()
     creds_path = settings.resolve_path(settings.gmail_credentials_path)
-    token_path = settings.resolve_path(settings.gmail_token_path)
+    
+    tokens_dir = settings.resolve_path(Path("data/tokens"))
+    tokens_dir.mkdir(parents=True, exist_ok=True)
+    
+    token_path = None
+    if email_address and email_address != "legacy":
+        token_path = tokens_dir / f"{email_address}.json"
+    else:
+        # If no specific email, try legacy token or first available
+        legacy_token = settings.resolve_path(settings.gmail_token_path)
+        if legacy_token.exists():
+            token_path = legacy_token
+        else:
+            accounts = get_all_authenticated_accounts()
+            if accounts:
+                token_path = tokens_dir / f"{accounts[0]}.json"
+            else:
+                token_path = settings.resolve_path(settings.gmail_token_path) # Fallback to creating legacy if all fails
+
     scopes = settings.gmail_scopes
 
     creds = None
 
     # Load existing token
-    if token_path.exists():
+    if token_path and token_path.exists():
         creds = Credentials.from_authorized_user_file(str(token_path), scopes)
 
     # Refresh or re-authenticate
@@ -70,14 +104,26 @@ def _get_gmail_service():
             creds = flow.run_local_server(port=0)
             logger.info("gmail.authenticated_via_browser")
 
+            # Try to get the email address immediately to save it correctly
+            try:
+                temp_service = build("gmail", "v1", credentials=creds)
+                profile = temp_service.users().getProfile(userId="me").execute()
+                new_email = profile.get("emailAddress")
+                if new_email:
+                    token_path = tokens_dir / f"{new_email}.json"
+                    # We might have started with legacy path, so update the token_path to the new one
+            except Exception as e:
+                logger.warning(f"Could not fetch email profile during auth: {e}")
+
         # Save token for future runs
-        token_path.parent.mkdir(parents=True, exist_ok=True)
-        token_path.write_text(creds.to_json())
+        if token_path:
+            token_path.parent.mkdir(parents=True, exist_ok=True)
+            token_path.write_text(creds.to_json())
 
     return build("gmail", "v1", credentials=creds)
 
 
-def _parse_message(msg: dict) -> dict:
+def _parse_message(msg: dict, receiver_email: str = "") -> dict:
     """Parse a raw Gmail API message into a structured dict."""
     headers = {h["name"].lower(): h["value"] for h in msg.get("payload", {}).get("headers", [])}
 
@@ -118,7 +164,8 @@ def _parse_message(msg: dict) -> dict:
         "thread_id": msg.get("threadId", ""),
         "subject": headers.get("subject", "(no subject)"),
         "sender": headers.get("from", ""),
-        "recipient": headers.get("to", ""),
+        "recipient": receiver_email or headers.get("to", ""),
+        "receiver_email": receiver_email or headers.get("to", ""),
         "date": headers.get("date", ""),
         "body_text": body_text,
         "body_html": body_html or None,
@@ -177,67 +224,70 @@ def fetch_recent_emails(
     max_results: int = 50,
 ) -> dict:
     """Fetch all emails from the last N hours with full counts for the funnel display.
-
-    Args:
-        hours: Look-back window in hours (default 24).
-        max_results: Maximum emails to fetch in the window (default 50).
-
-    Returns:
-        Dict with:
-          - emails: list of parsed email dicts (all in window)
-          - total_in_window: count of all emails in the time window
-          - unread_count: how many were unread
+    Iterates through ALL authenticated accounts in data/tokens.
     """
-    service = _get_gmail_service()
+    accounts = get_all_authenticated_accounts()
+    if not accounts:
+        # Fallback to default
+        accounts = ["legacy"]
 
-    # Gmail search query for time window
     query = f"newer_than:{hours}h (in:inbox OR in:spam)"
-
-    results = (
-        service.users()
-        .messages()
-        .list(
-            userId="me",
-            q=query,
-            maxResults=max_results,
-        )
-        .execute()
-    )
-
-    messages = results.get("messages", [])
-    total_in_window = results.get("resultSizeEstimate", len(messages))
-
-    if not messages:
-        logger.info("gmail.no_recent_emails", hours=hours)
-        return {
-            "emails": [],
-            "total_in_window": 0,
-            "unread_count": 0,
-        }
-
-    parsed = []
+    
+    all_parsed = []
+    total_in_window = 0
     unread_count = 0
-    for msg_stub in messages:
-        msg = (
-            service.users()
-            .messages()
-            .get(userId="me", id=msg_stub["id"], format="full")
-            .execute()
-        )
-        email = _parse_message(msg)
-        parsed.append(email)
-        if not email["is_read"]:
-            unread_count += 1
+
+    for account in accounts:
+        try:
+            service = _get_gmail_service(account if account != "legacy" else None)
+            
+            # Fetch profile to get exact email if possible, or use account stem
+            real_email = account
+            if account == "legacy":
+                try:
+                    profile = service.users().getProfile(userId="me").execute()
+                    real_email = profile.get("emailAddress", "legacy")
+                except:
+                    pass
+
+            results = (
+                service.users()
+                .messages()
+                .list(
+                    userId="me",
+                    q=query,
+                    maxResults=max_results,
+                )
+                .execute()
+            )
+
+            messages = results.get("messages", [])
+            total_in_window += results.get("resultSizeEstimate", len(messages))
+
+            for msg_stub in messages:
+                msg = (
+                    service.users()
+                    .messages()
+                    .get(userId="me", id=msg_stub["id"], format="full")
+                    .execute()
+                )
+                email = _parse_message(msg, receiver_email=real_email)
+                all_parsed.append(email)
+                if not email["is_read"]:
+                    unread_count += 1
+        except Exception as e:
+            logger.error(f"gmail.fetch_recent_emails.account_error", account=account, error=str(e))
 
     logger.info(
         "gmail.fetched_recent",
         hours=hours,
         total_in_window=total_in_window,
-        fetched=len(parsed),
+        fetched=len(all_parsed),
         unread=unread_count,
+        accounts=len(accounts)
     )
     return {
-        "emails": parsed,
+        "emails": all_parsed,
         "total_in_window": total_in_window,
         "unread_count": unread_count,
     }
@@ -270,6 +320,7 @@ def send_email(
     body: str,
     reply_to_message_id: Optional[str] = None,
     attachment_path: Optional[str] = None,
+    sender_email: Optional[str] = None,
 ) -> dict:
     """Send an email via Gmail.
 
@@ -281,11 +332,12 @@ def send_email(
         body: Email body text.
         reply_to_message_id: If replying, the original message ID for threading.
         attachment_path: Optional absolute file path of an attachment.
+        sender_email: Which authenticated account to use to send the email.
 
     Returns:
         Dict with the sent message ID and thread ID.
     """
-    service = _get_gmail_service()
+    service = _get_gmail_service(sender_email)
 
     from email.mime.multipart import MIMEMultipart
     from email.mime.text import MIMEText

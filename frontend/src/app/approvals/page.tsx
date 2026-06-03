@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { useState, useCallback } from 'react';
 import { useStore } from '@/store';
-import { Send, Globe, X, Filter, Camera } from 'lucide-react';
+import { Send, Globe, X, Filter, Camera, Mail } from 'lucide-react';
 import { PreviewModal } from '@/components/PreviewModal';
 
 const getStatusBadge = (status: string) => {
@@ -44,19 +44,28 @@ export default function Approvals() {
 
   // Filter state
   const [statusFilter, setStatusFilter] = useState('PENDING_APPROVAL');
+  const [accountFilter, setAccountFilter] = useState('ALL');
+
+  const { data: gmailAccountsData } = useQuery({
+    queryKey: ['settings', 'gmailAccounts'],
+    queryFn: async () => {
+      const res = await axios.get('http://localhost:8000/api/settings/gmail/accounts');
+      return res.data.accounts || [];
+    }
+  });
 
   const { data: sentMails, isLoading: mailLoading } = useQuery({
-    queryKey: ['approvals', 'sent_mail', statusFilter],
+    queryKey: ['approvals', 'sent_mail', statusFilter, accountFilter],
     queryFn: async () => {
-      const res = await axios.get(`http://localhost:8000/api/approvals/sent_mail?status=${statusFilter}`);
+      const res = await axios.get(`http://localhost:8000/api/approvals/sent_mail?status=${statusFilter}&account=${accountFilter}`);
       return res.data.approvals;
     }
   });
 
   const { data: agentApplies, isLoading: agentLoading } = useQuery({
-    queryKey: ['approvals', 'agent_apply', statusFilter],
+    queryKey: ['approvals', 'agent_apply', statusFilter, accountFilter],
     queryFn: async () => {
-      const res = await axios.get(`http://localhost:8000/api/approvals/agent_apply?status=${statusFilter}`);
+      const res = await axios.get(`http://localhost:8000/api/approvals/agent_apply?status=${statusFilter}&account=${accountFilter}`);
       return res.data.approvals;
     }
   });
@@ -157,13 +166,27 @@ export default function Approvals() {
         
         <div className="flex items-center gap-4">
           <div className="relative">
+            <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <select 
+              value={accountFilter}
+              onChange={(e) => setAccountFilter(e.target.value)}
+              className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 appearance-none cursor-pointer max-w-[200px] truncate"
+            >
+              <option value="ALL">All Accounts</option>
+              {gmailAccountsData && gmailAccountsData.map((acc: string) => (
+                <option key={acc} value={acc}>{acc === 'legacy' ? 'Legacy Account' : acc}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="relative">
             <Filter size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <select 
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value)}
               className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 appearance-none cursor-pointer"
             >
-              <option value="ALL">All</option>
+              <option value="ALL">All Status</option>
               <option value="PENDING_APPROVAL">Pending</option>
               <option value="APPROVED">Applied / Approved</option>
               <option value="REJECTED">Rejected</option>

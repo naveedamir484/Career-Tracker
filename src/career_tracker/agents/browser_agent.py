@@ -121,7 +121,9 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
                 
         browser = Browser(
             browser_profile=browser_profile,
-            executable_path=exec_path
+            executable_path=exec_path,
+            ignore_default_args=["--extensions-on-chrome-urls", "--enable-automation"],
+            args=["--disable-infobars", "--disable-search-engine-choice-screen"]
         )
     except Exception as e:
         msg = f"Failed to initialize AI browser profile: {e}"

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { useState, useCallback, useRef, useEffect } from 'react';
 import { useStore } from '@/store';
-import { RefreshCw, Play, Filter, ChevronLeft, ChevronRight, Inbox as InboxIcon, Search, X } from 'lucide-react';
+import { RefreshCw, Play, Filter, ChevronLeft, ChevronRight, Inbox as InboxIcon, Search, X, Mail } from 'lucide-react';
 import { PreviewModal } from '@/components/PreviewModal';
 import { cn } from '@/lib/utils';
 
@@ -89,6 +89,7 @@ function StatusDropdown({ emailId, currentStatus, onStatusChange }: { emailId: s
 
 export default function Inbox() {
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [accountFilter, setAccountFilter] = useState('ALL');
   const [page, setPage] = useState(1);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchInput, setSearchInput] = useState('');
@@ -102,11 +103,20 @@ export default function Inbox() {
   const [previewTitle, setPreviewTitle] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
 
+  const { data: gmailAccountsData } = useQuery({
+    queryKey: ['settings', 'gmailAccounts'],
+    queryFn: async () => {
+      const res = await axios.get('http://localhost:8000/api/settings/gmail/accounts');
+      return res.data.accounts || [];
+    }
+  });
+
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['emails', statusFilter, page, searchQuery],
+    queryKey: ['emails', statusFilter, accountFilter, page, searchQuery],
     queryFn: async () => {
       const params = new URLSearchParams({
         status: statusFilter,
+        account: accountFilter,
         limit: String(PAGE_SIZE),
         page: String(page),
       });
@@ -231,6 +241,21 @@ export default function Inbox() {
                 <X size={14} />
               </button>
             )}
+          </div>
+
+          {/* Account Filter */}
+          <div className="relative">
+            <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <select 
+              value={accountFilter}
+              onChange={(e) => { setAccountFilter(e.target.value); setPage(1); }}
+              className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 appearance-none cursor-pointer max-w-[200px] truncate"
+            >
+              <option value="ALL">All Accounts</option>
+              {gmailAccountsData && gmailAccountsData.map((acc: string) => (
+                <option key={acc} value={acc}>{acc === 'legacy' ? 'Legacy Account' : acc}</option>
+              ))}
+            </select>
           </div>
 
           {/* Status Filter */}
