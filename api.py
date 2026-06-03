@@ -73,21 +73,28 @@ def get_dashboard():
     }
 
 @app.get("/api/emails")
-def get_emails(status: str = "ALL", limit: int = 50):
+def get_emails(status: str = "ALL", limit: int = 50, page: int = 1):
     db = _get_db()
     
+    offset = (page - 1) * limit
+    
+    count_query = "SELECT COUNT(*) as cnt FROM emails"
     query = "SELECT id, date, sender, subject, status FROM emails"
     params = []
     
     if status != "ALL":
+        count_query += " WHERE status = ?"
         query += " WHERE status = ?"
         params.append(status)
         
-    query += " ORDER BY date DESC LIMIT ?"
-    params.append(limit)
+    count_rows = db.execute(count_query, tuple(params))
+    total = count_rows[0]["cnt"] if count_rows else 0
+        
+    query += " ORDER BY date DESC LIMIT ? OFFSET ?"
+    params.extend([limit, offset])
     
     rows = db.execute(query, tuple(params))
-    return {"emails": rows}
+    return {"emails": rows, "total": total}
 
 @app.get("/api/approvals/sent_mail")
 def get_sent_mail_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
@@ -427,6 +434,111 @@ def handle_chat(req: ChatRequest):
     from career_tracker.ui.approvals_logic import _rewrite_draft_with_feedback
     res = _rewrite_draft_with_feedback(req.approval_id, req.message)
     return {"reply": f"Here is the updated draft based on your feedback:\n\n{res}\n\n*Type 'yes' to approve.*", "clearReviewId": False}
+
+from pydantic import BaseModel
+
+class SettingsRequest(BaseModel):
+    api_key: str
+    api_base: str
+    model: str
+    poll_interval: str
+
+class ProfileRequest(BaseModel):
+    name: str
+    email: str
+    phone: str
+    linkedin_url: str
+    github_url: str
+    portfolio_url: str
+    skills: str
+    target_roles: str
+
+@app.get("/api/settings")
+def get_settings_endpoint():
+    from career_tracker.ui.settings_logic import load_settings
+    key, base, model, poll, msg = load_settings()
+    return {"api_key": key, "api_base": base, "model": model, "poll_interval": poll, "message": msg}
+
+@app.post("/api/settings")
+def update_settings_endpoint(req: SettingsRequest):
+    from career_tracker.ui.settings_logic import save_settings
+    msg = save_settings(req.api_key, req.api_base, req.model, req.poll_interval)
+    return {"status": "success", "message": msg}
+
+@app.get("/api/profile")
+def get_profile_endpoint():
+    try:
+        from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+        profile = UserProfileRepository().get_default()
+        return {"profile": profile}
+    except Exception as e:
+        return {"error": str(e)}
+
+@app.post("/api/profile")
+def update_profile_endpoint(req: ProfileRequest):
+    from career_tracker.ui.settings_logic import save_profile
+    msg = save_profile(
+        name=req.name,
+        email=req.email,
+        phone=req.phone,
+        linkedin=req.linkedin_url,
+        github=req.github_url,
+        portfolio=req.portfolio_url,
+        skills_str=req.skills,
+        roles_str=req.target_roles
+    )
+    return {"status": "success", "message": msg}
+
+@app.get("/api/setup/status")
+def get_setup_status_endpoint():
+    from career_tracker.ui.settings_logic import check_setup
+    status_text = check_setup()
+    return {"status_text": status_text}
+
+from fastapi import UploadFile, File
+import shutil
+import tempfile
+import os
+
+@app.post("/api/upload/cv")
+async def upload_cv_endpoint(file: UploadFile = File(...)):
+    from career_tracker.ui.settings_logic import handle_cv_upload
+    # Save the uploaded file to a temporary location
+    try:
+        with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp:
+            shutil.copyfileobj(file.file, tmp)
+            tmp_path = tmp.name
+            
+        msg = handle_cv_upload(tmp_path)
+        os.unlink(tmp_path)
+        return {"status": "success", "message": msg}
+    except Exception as e:
+        return {"error": str(e)}
+
+@app.get("/api/cv/status")
+def get_cv_status_endpoint():
+    from career_tracker.ui.settings_logic import load_cv_status
+    status_text = load_cv_status()
+    return {"status_text": status_text}
+
+@app.post("/api/upload/profile")
+async def upload_profile_endpoint(file: UploadFile = File(...)):
+    from career_tracker.ui.settings_logic import handle_profile_upload
+    try:
+        # Save uploaded file to temp location
+        suffix = os.path.splitext(file.filename)[1] if file.filename else ".txt"
+        with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+            shutil.copyfileobj(file.file, tmp)
+            tmp_path = tmp.name
+            
+        _, msg, _ = handle_profile_upload(tmp_path)
+        os.unlink(tmp_path)
+        
+        if "Error" in msg:
+            return JSONResponse(status_code=400, content={"error": msg})
+        return {"status": "success", "message": msg}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 if __name__ == "__main__":
     uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=True)

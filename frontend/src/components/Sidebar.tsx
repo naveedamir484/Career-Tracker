@@ -17,8 +17,13 @@ export function Sidebar() {
   return (
     <div className="w-64 border-r border-slate-800 bg-[#0f172a] h-full flex flex-col shrink-0">
       <div className="p-6">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 flex items-center justify-center shadow-lg shadow-indigo-500/20 mb-8">
-          <span className="text-white font-bold text-xl">CT</span>
+        <div className="flex items-center gap-3 mb-8">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-sky-400 to-indigo-500 flex items-center justify-center shadow-lg shadow-indigo-500/20 shrink-0">
+            <span className="text-white font-bold text-xl">CT</span>
+          </div>
+          <h1 className="text-lg font-bold bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent truncate">
+            Career Tracker
+          </h1>
         </div>
         
         <nav className="flex flex-col gap-2">

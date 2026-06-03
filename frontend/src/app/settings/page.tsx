@@ -1,0 +1,509 @@
+"use client";
+
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import axios from 'axios';
+import { useState, useEffect, useRef } from 'react';
+import { Save, Server, Key, User, Briefcase, Link as LinkIcon, CheckCircle2, AlertCircle, Upload, FileText, Loader2 } from 'lucide-react';
+
+export default function Settings() {
+  const queryClient = useQueryClient();
+
+  // Status State
+  const { data: statusData, isLoading: statusLoading } = useQuery({
+    queryKey: ['settings', 'status'],
+    queryFn: async () => {
+      const res = await axios.get('http://localhost:8000/api/setup/status');
+      return res.data;
+    }
+  });
+
+  // Settings State
+  const [settings, setSettings] = useState({ api_key: '', api_base: '', model: '', poll_interval: '' });
+  const { data: settingsData, isLoading: settingsLoading } = useQuery({
+    queryKey: ['settings', 'config'],
+    queryFn: async () => {
+      const res = await axios.get('http://localhost:8000/api/settings');
+      return res.data;
+    }
+  });
+  
+  useEffect(() => {
+    if (settingsData) {
+      setSettings({
+        api_key: settingsData.api_key || '',
+        api_base: settingsData.api_base || 'https://api.openai.com/v1',
+        model: settingsData.model || 'gpt-4o-mini',
+        poll_interval: settingsData.poll_interval || '300'
+      });
+    }
+  }, [settingsData]);
+
+  const updateSettingsMutation = useMutation({
+    mutationFn: async (newSettings: any) => {
+      await axios.post('http://localhost:8000/api/settings', newSettings);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['settings', 'config'] });
+      queryClient.invalidateQueries({ queryKey: ['settings', 'status'] });
+      alert("Settings saved successfully!");
+    }
+  });
+
+  // CV Upload State
+  const { data: cvStatus, refetch: refetchCv } = useQuery({
+    queryKey: ['settings', 'cv'],
+    queryFn: async () => {
+      const res = await axios.get('http://localhost:8000/api/cv/status');
+      return res.data.status_text;
+    }
+  });
+
+  const uploadCvMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await axios.post('http://localhost:8000/api/upload/cv', formData);
+      return res.data;
+    },
+    onSuccess: (data) => {
+      refetchCv();
+      alert(data.message || 'CV Uploaded');
+    }
+  });
+
+  const uploadProfileMutation = useMutation({
+    mutationFn: async (file: File) => {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await axios.post('http://localhost:8000/api/upload/profile', formData);
+      return res.data;
+    },
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ['settings', 'profile'] });
+      alert(data.message || 'Profile Parsed Successfully!');
+    },
+    onError: (err: any) => {
+      alert(err.response?.data?.error || 'Failed to upload profile');
+    }
+  });
+
+  const cvInputRef = useRef<HTMLInputElement>(null);
+  const profileInputRef = useRef<HTMLInputElement>(null);
+
+  // Profile State
+  const [profile, setProfile] = useState({ name: '', email: '', phone: '', linkedin_url: '', github_url: '', portfolio_url: '', skills: '', target_roles: '' });
+  const { data: profileRawData, isLoading: profileLoading } = useQuery({
+    queryKey: ['settings', 'profile'],
+    queryFn: async () => {
+      const res = await axios.get('http://localhost:8000/api/profile');
+      return res.data.profile;
+    }
+  });
+
+  useEffect(() => {
+    if (profileRawData) {
+      setProfile({
+        name: profileRawData.name || '',
+        email: profileRawData.email || '',
+        phone: profileRawData.phone || '',
+        linkedin_url: profileRawData.linkedin_url || '',
+        github_url: profileRawData.github_url || '',
+        portfolio_url: profileRawData.portfolio_url || '',
+        skills: profileRawData.skills?.join(', ') || '',
+        target_roles: profileRawData.target_roles?.join(', ') || ''
+      });
+    }
+  }, [profileRawData]);
+
+  const updateProfileMutation = useMutation({
+    mutationFn: async (newProfile: any) => {
+      await axios.post('http://localhost:8000/api/profile', newProfile);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['settings', 'profile'] });
+      queryClient.invalidateQueries({ queryKey: ['settings', 'status'] });
+      alert("Profile saved successfully!");
+    }
+  });
+
+  return (
+    <div className="animate-in fade-in slide-in-from-bottom-4 duration-500 pb-12">
+      <div className="mb-8">
+        <h2 className="text-3xl font-light tracking-wide text-sky-400" style={{ fontFamily: 'Georgia, serif' }}>
+          Settings & Profile
+        </h2>
+        <p className="text-sm text-slate-400 mt-1">
+          Configure your LLM integration and build your context profile
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        
+        {/* Left Column: System & App Settings */}
+        <div className="lg:col-span-5 space-y-8">
+          
+          {/* System Status */}
+          <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-black/20">
+            <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-900/50 flex items-center gap-2">
+              <Server size={18} className="text-indigo-400" />
+              <h3 className="font-semibold text-slate-200">System Setup Status</h3>
+            </div>
+            <div className="p-6">
+              {statusLoading ? (
+                <div className="animate-pulse space-y-3">
+                  <div className="h-4 bg-slate-800 rounded w-full"></div>
+                  <div className="h-4 bg-slate-800 rounded w-5/6"></div>
+                  <div className="h-4 bg-slate-800 rounded w-4/6"></div>
+                </div>
+              ) : (
+                <div className="space-y-3 font-mono text-sm">
+                  {statusData?.status_text?.split('\n').map((line: string, i: number) => {
+                    const isOk = line.includes('[OK]');
+                    return (
+                      <div key={i} className="flex items-start gap-2">
+                        {isOk ? (
+                          <CheckCircle2 size={16} className="text-emerald-500 mt-0.5 shrink-0" />
+                        ) : (
+                          <AlertCircle size={16} className="text-amber-500 mt-0.5 shrink-0" />
+                        )}
+                        <span className={isOk ? 'text-slate-300' : 'text-slate-400'}>
+                          {line.replace('[OK]', '').replace('[!!]', '').trim()}
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Application Settings */}
+          <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-black/20">
+            <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-900/50 flex items-center gap-2">
+              <Key size={18} className="text-sky-400" />
+              <h3 className="font-semibold text-slate-200">API Configuration (.env)</h3>
+            </div>
+            <div className="p-6 space-y-5">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">OpenAI API Key</label>
+                <input 
+                  type="password" 
+                  value={settings.api_key}
+                  onChange={(e) => setSettings({...settings, api_key: e.target.value})}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                  placeholder="sk-..."
+                />
+              </div>
+              
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">API Base URL</label>
+                <input 
+                  type="text" 
+                  value={settings.api_base}
+                  onChange={(e) => setSettings({...settings, api_base: e.target.value})}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                  placeholder="https://api.openai.com/v1"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">LLM Model</label>
+                  <input 
+                    type="text" 
+                    value={settings.model}
+                    onChange={(e) => setSettings({...settings, model: e.target.value})}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                    placeholder="gpt-4o-mini"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">Poll Interval (s)</label>
+                  <input 
+                    type="number" 
+                    value={settings.poll_interval}
+                    onChange={(e) => setSettings({...settings, poll_interval: e.target.value})}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="px-6 py-4 bg-slate-900/30 border-t border-slate-800 flex justify-end">
+              <button 
+                onClick={() => updateSettingsMutation.mutate(settings)}
+                disabled={updateSettingsMutation.isPending}
+                className="flex items-center gap-2 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold px-4 py-2 rounded-lg text-sm transition-colors disabled:opacity-50"
+              >
+                <Save size={16} />
+                {updateSettingsMutation.isPending ? 'Saving...' : 'Save Configuration'}
+              </button>
+            </div>
+          </div>
+
+          {/* File Uploads */}
+          <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-black/20">
+            <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-900/50 flex items-center gap-2">
+              <Upload size={18} className="text-emerald-400" />
+              <h3 className="font-semibold text-slate-200">File Uploads</h3>
+            </div>
+            <div className="p-6 space-y-6">
+              
+              {/* CV Upload */}
+              <div className="space-y-2">
+                <h4 className="text-sm font-semibold text-slate-300">Base Resume (CV)</h4>
+                <p className="text-xs text-slate-400 mb-2">Upload the PDF the agent should attach when applying to jobs.</p>
+                <div className="flex items-center gap-4">
+                  <input 
+                    type="file" 
+                    accept=".pdf" 
+                    className="hidden" 
+                    ref={cvInputRef}
+                    onChange={(e) => {
+                      if (e.target.files?.[0]) uploadCvMutation.mutate(e.target.files[0]);
+                    }}
+                  />
+                  <button 
+                    onClick={() => cvInputRef.current?.click()}
+                    disabled={uploadCvMutation.isPending}
+                    className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-4 py-2 rounded-lg text-sm transition-colors disabled:opacity-50"
+                  >
+                    {uploadCvMutation.isPending ? <Loader2 size={16} className="animate-spin" /> : <FileText size={16} />}
+                    Upload Resume
+                  </button>
+                  <span className="text-xs text-slate-400 truncate max-w-[200px]">{cvStatus || 'Checking...'}</span>
+                </div>
+              </div>
+
+              <hr className="border-slate-800" />
+
+              {/* Profile Dump Upload */}
+              <div className="space-y-2">
+                <h4 className="text-sm font-semibold text-slate-300">Profile Document</h4>
+                <p className="text-xs text-slate-400 mb-2">Upload a LinkedIn PDF export or raw text dump. The AI will parse this to populate your advanced profile below.</p>
+                <div className="flex items-center gap-4">
+                  <input 
+                    type="file" 
+                    accept=".pdf,.txt" 
+                    className="hidden" 
+                    ref={profileInputRef}
+                    onChange={(e) => {
+                      if (e.target.files?.[0]) uploadProfileMutation.mutate(e.target.files[0]);
+                    }}
+                  />
+                  <button 
+                    onClick={() => profileInputRef.current?.click()}
+                    disabled={uploadProfileMutation.isPending}
+                    className="flex items-center gap-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-4 py-2 rounded-lg text-sm transition-colors disabled:opacity-50"
+                  >
+                    {uploadProfileMutation.isPending ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
+                    Parse Profile Doc
+                  </button>
+                  {uploadProfileMutation.isPending && <span className="text-xs text-sky-400">Parsing via AI Workflow...</span>}
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+        </div>
+
+        {/* Right Column: User Profile */}
+        <div className="lg:col-span-7">
+          <div className="bg-[#0f172a] border border-slate-800 rounded-xl overflow-hidden shadow-lg shadow-black/20 h-full flex flex-col">
+            <div className="px-6 py-4 border-b border-slate-800/80 bg-slate-900/50 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <User size={18} className="text-amber-400" />
+                <h3 className="font-semibold text-slate-200">My Profile</h3>
+              </div>
+              <button 
+                onClick={() => updateProfileMutation.mutate(profile)}
+                disabled={updateProfileMutation.isPending}
+                className="flex items-center gap-2 bg-amber-500 hover:bg-amber-400 text-slate-950 font-semibold px-4 py-1.5 rounded-lg text-sm transition-colors disabled:opacity-50"
+              >
+                <Save size={16} />
+                {updateProfileMutation.isPending ? 'Saving...' : 'Save Profile'}
+              </button>
+            </div>
+            
+            <div className="p-6 flex-1 space-y-6">
+              <p className="text-sm text-slate-400">
+                This information is injected as context for the AI Agent when drafting replies or automating applications.
+              </p>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">Full Name</label>
+                  <div className="relative">
+                    <User size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <input 
+                      type="text" 
+                      value={profile.name}
+                      onChange={(e) => setProfile({...profile, name: e.target.value})}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                      placeholder="Jane Doe"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">Email Address</label>
+                  <input 
+                    type="email" 
+                    value={profile.email}
+                    onChange={(e) => setProfile({...profile, email: e.target.value})}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                    placeholder="jane@example.com"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">Phone Number</label>
+                  <input 
+                    type="text" 
+                    value={profile.phone}
+                    onChange={(e) => setProfile({...profile, phone: e.target.value})}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                    placeholder="+1 234 567 8900"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">LinkedIn URL</label>
+                  <div className="relative">
+                    <LinkIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <input 
+                      type="text" 
+                      value={profile.linkedin_url}
+                      onChange={(e) => setProfile({...profile, linkedin_url: e.target.value})}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                      placeholder="linkedin.com/in/jane"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">GitHub URL</label>
+                  <div className="relative">
+                    <LinkIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <input 
+                      type="text" 
+                      value={profile.github_url}
+                      onChange={(e) => setProfile({...profile, github_url: e.target.value})}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                      placeholder="github.com/jane"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">Portfolio URL</label>
+                  <div className="relative">
+                    <LinkIcon size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
+                    <input 
+                      type="text" 
+                      value={profile.portfolio_url}
+                      onChange={(e) => setProfile({...profile, portfolio_url: e.target.value})}
+                      className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50"
+                      placeholder="janedoe.com"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1.5 pt-2">
+                <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">Top Skills (Comma separated)</label>
+                <textarea 
+                  value={profile.skills}
+                  onChange={(e) => setProfile({...profile, skills: e.target.value})}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 min-h-[60px]"
+                  placeholder="Python, React, Machine Learning..."
+                />
+              </div>
+
+              <div className="space-y-1.5 pt-2">
+                <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">Target Roles (Comma separated)</label>
+                <div className="relative">
+                  <Briefcase size={14} className="absolute left-3 top-4 text-slate-500" />
+                  <textarea 
+                    value={profile.target_roles}
+                    onChange={(e) => setProfile({...profile, target_roles: e.target.value})}
+                    className="w-full bg-slate-900 border border-slate-700 rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 min-h-[60px]"
+                    placeholder="Senior Backend Engineer, Full Stack Developer..."
+                  />
+                </div>
+              </div>
+
+              {/* Advanced Auto-Extracted Context */}
+              <div className="mt-8 pt-6 border-t border-slate-800">
+                <h4 className="text-lg font-semibold text-slate-200 mb-1">Advanced AI Context</h4>
+                <p className="text-xs text-slate-400 mb-6">
+                  The data below was automatically extracted from your Profile Dump. The agent uses this to write highly contextual cover letters and emails.
+                </p>
+
+                {profileLoading ? (
+                  <div className="animate-pulse space-y-4">
+                    <div className="h-20 bg-slate-800 rounded w-full"></div>
+                    <div className="h-20 bg-slate-800 rounded w-full"></div>
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    {/* Experience */}
+                    {profileRawData?.experience?.length > 0 && (
+                      <div>
+                        <h5 className="text-sm font-medium text-slate-300 uppercase tracking-wider mb-3">Experience</h5>
+                        <div className="space-y-3">
+                          {profileRawData.experience.map((exp: any, idx: number) => (
+                            <div key={idx} className="bg-slate-900/50 border border-slate-800 rounded-lg p-3">
+                              <div className="flex justify-between items-start mb-1">
+                                <span className="font-semibold text-slate-200">{exp.role}</span>
+                                <span className="text-xs text-slate-500">{exp.start_date} - {exp.end_date || 'Present'}</span>
+                              </div>
+                              <div className="text-sm text-sky-400 mb-2">{exp.company}</div>
+                              {exp.description && <p className="text-xs text-slate-400 line-clamp-2">{exp.description}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Education */}
+                    {profileRawData?.education?.length > 0 && (
+                      <div>
+                        <h5 className="text-sm font-medium text-slate-300 uppercase tracking-wider mb-3">Education</h5>
+                        <div className="space-y-3">
+                          {profileRawData.education.map((edu: any, idx: number) => (
+                            <div key={idx} className="bg-slate-900/50 border border-slate-800 rounded-lg p-3">
+                              <div className="font-semibold text-slate-200">{edu.institution}</div>
+                              <div className="text-sm text-slate-400">{edu.degree} {edu.field} <span className="text-slate-500">({edu.graduation_year})</span></div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Projects */}
+                    {profileRawData?.projects?.length > 0 && (
+                      <div>
+                        <h5 className="text-sm font-medium text-slate-300 uppercase tracking-wider mb-3">Projects</h5>
+                        <div className="space-y-3">
+                          {profileRawData.projects.map((proj: any, idx: number) => (
+                            <div key={idx} className="bg-slate-900/50 border border-slate-800 rounded-lg p-3">
+                              <div className="font-semibold text-slate-200">{proj.name}</div>
+                              {proj.description && <p className="text-xs text-slate-400 mt-1 line-clamp-2">{proj.description}</p>}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  );
+}

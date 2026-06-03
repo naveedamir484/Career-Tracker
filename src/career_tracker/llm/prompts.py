@@ -128,6 +128,7 @@ Guidelines:
 6. Keep the reply concise — ideally 3-5 sentences for the main body.
 7. Use a professional sign-off.
 8. Do NOT fabricate qualifications or experience.
+9. ALWAYS generate a full draft body, EVEN IF the sender appears to be an automated or 'no-reply' address. The user will manually review and decide whether to send it.
 
 Context from similar past responses (if available):
 {similar_responses}

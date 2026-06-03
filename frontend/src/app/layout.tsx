@@ -27,9 +27,7 @@ export default function RootLayout({
           
           <div className="flex-1 flex flex-col h-screen overflow-y-auto">
             <header className="h-16 border-b border-slate-800 flex items-center px-8 shrink-0 bg-[#0b1120]/80 backdrop-blur-md sticky top-0 z-40">
-              <h1 className="text-xl font-bold bg-gradient-to-r from-white to-slate-400 bg-clip-text text-transparent">
-                Career Tracker
-              </h1>
+              {/* Empty space reserved for future features */}
             </header>
             
             <main className="flex-1 p-8 max-w-7xl mx-auto w-full">
