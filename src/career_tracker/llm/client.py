@@ -16,7 +16,7 @@ from career_tracker.config import get_settings
 logger = structlog.get_logger(__name__)
 
 
-from langchain.callbacks.base import BaseCallbackHandler
+from langchain_core.callbacks.base import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 from typing import Any
 

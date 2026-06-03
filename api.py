@@ -696,7 +696,7 @@ def get_quota():
     today = datetime.utcnow().strftime("%Y-%m-%d")
     
     rows = db.execute(
-        "SELECT data FROM events WHERE event_type = 'llm_api_usage' AND timestamp LIKE ?",
+        "SELECT data FROM events WHERE event_type = 'llm_api_usage' AND created_at LIKE ?",
         (f"{today}%",)
     )
     
