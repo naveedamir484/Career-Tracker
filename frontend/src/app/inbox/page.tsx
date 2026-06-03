@@ -26,20 +26,44 @@ export default function Inbox() {
     }
   });
 
-  const handleSync = () => {
-    setProgress(0.5, 'Syncing emails... (Simulated)');
-    setTimeout(() => {
-      setProgress(0, '');
+  const handleSync = async () => {
+    setProgress(0.5, 'Syncing emails... Please wait.');
+    try {
+      await axios.post('http://localhost:8000/api/emails/sync');
       refetch();
-    }, 2000);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setProgress(0, '');
+    }
   };
 
-  const handleWorkflow = () => {
-    setProgress(1.0, 'Running Workflow... (Simulated)');
-    setTimeout(() => {
-      setProgress(0, '');
+  const handleWorkflow = async () => {
+    setProgress(1.0, 'Running Workflow... This may take a while.');
+    const { setChatOpen, addChatMessage, updateLastMessage } = useStore.getState();
+    setChatOpen(true);
+    addChatMessage({ role: 'assistant', content: '⚙️ **Starting Workflow...**\n' });
+    
+    try {
+      const res = await fetch('http://localhost:8000/api/workflow/run', { method: 'POST' });
+      if (!res.body) throw new Error('No response body');
+      
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value);
+        updateLastMessage(prev => prev + chunk);
+      }
       refetch();
-    }, 4000);
+    } catch (err) {
+      console.error(err);
+      updateLastMessage(prev => prev + "\n\n*(Failed to run workflow. Please check the backend.)*");
+    } finally {
+      setProgress(0, '');
+    }
   };
 
   const handleRowClick = useCallback(async (emailId: string, subject: string) => {

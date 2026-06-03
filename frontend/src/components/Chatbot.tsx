@@ -5,26 +5,38 @@ import { useState, useEffect } from 'react';
 import { Bot, X, Send } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
+import axios from 'axios';
+
 export function Chatbot() {
   const [mounted, setMounted] = useState(false);
-  const { isChatOpen, setChatOpen, chatHistory, addChatMessage } = useStore();
+  const { isChatOpen, setChatOpen, chatHistory, addChatMessage, activeReviewId, setActiveReviewId } = useStore();
   const [input, setInput] = useState('');
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
 
-    addChatMessage({ role: 'user', content: input });
+    const userMessage = input;
+    addChatMessage({ role: 'user', content: userMessage });
     setInput('');
 
-    // Simulated response for now
-    setTimeout(() => {
-      addChatMessage({ role: 'assistant', content: "Backend integration pending." });
-    }, 500);
+    try {
+      const res = await axios.post('http://localhost:8000/api/chat', {
+        message: userMessage,
+        approval_id: activeReviewId
+      });
+      addChatMessage({ role: 'assistant', content: res.data.reply });
+      if (res.data.clearReviewId) {
+        setActiveReviewId(null);
+      }
+    } catch (err) {
+      console.error(err);
+      addChatMessage({ role: 'assistant', content: "*(Backend error occurred while processing your request.)*" });
+    }
   };
 
   if (!mounted) return null;
@@ -62,11 +74,11 @@ export function Chatbot() {
               )}
             >
               {msg.role === 'assistant' && msg.content.includes('```') ? (
-                <div>
+                <div className="whitespace-pre-wrap">
                   {msg.content.split('```').map((part, j) => {
                     if (j % 2 === 1) {
                       return (
-                        <pre key={j} className="bg-black/60 p-3 rounded-lg overflow-x-auto mt-2 font-mono text-[11px] border border-slate-700/50 text-emerald-400">
+                        <pre key={j} className="bg-black/60 p-3 rounded-lg overflow-x-auto mt-2 mb-2 font-mono text-[11px] border border-slate-700/50 text-emerald-400 whitespace-pre">
                           {part.replace(/^bash\n|^text\n/, '')}
                         </pre>
                       );
@@ -75,7 +87,7 @@ export function Chatbot() {
                   })}
                 </div>
               ) : (
-                msg.content
+                <span className="whitespace-pre-wrap">{msg.content}</span>
               )}
             </div>
           ))}

@@ -145,6 +145,141 @@ def get_email_detail(email_id: str):
         "body_text": r.get("body_text"),
     }
 
+@app.post("/api/emails/sync")
+def sync_emails_endpoint(lookback_hours: int = 24):
+    from career_tracker.mcp_servers.gmail_server import fetch_recent_emails
+    from career_tracker.models.email import EmailMessage
+    from career_tracker.ui.utils import _get_email_repo
+    
+    result = fetch_recent_emails(hours=lookback_hours, max_results=1000)
+    emails = result.get("emails", [])
+    repo = _get_email_repo()
+    new_count = 0
+    for email_data in emails:
+        if not repo.exists(email_data["message_id"]):
+            try:
+                from email.utils import parsedate_to_datetime
+                from datetime import datetime
+                dt = parsedate_to_datetime(email_data["date"]) if email_data.get("date") else datetime.utcnow()
+            except Exception:
+                from datetime import datetime
+                dt = datetime.utcnow()
+                
+            msg = EmailMessage(
+                message_id=email_data["message_id"],
+                thread_id=email_data.get("thread_id", ""),
+                subject=email_data.get("subject", ""),
+                sender=email_data.get("sender", ""),
+                recipient=email_data.get("recipient", ""),
+                date=dt,
+                body_text=email_data.get("body_text", ""),
+                body_html=email_data.get("body_html"),
+                labels=email_data.get("labels", []),
+                is_read=email_data.get("is_read", False)
+            )
+            repo.create(msg)
+            new_count += 1
+            
+    return {"status": "success", "synced": new_count}
+
+@app.post("/api/workflow/run")
+def run_workflow_endpoint():
+    from fastapi.responses import StreamingResponse
+    import queue as Q
+    import threading
+    import asyncio
+    
+    log_q = Q.Queue()
+    
+    def _worker():
+        try:
+            from career_tracker.graph.workflow import build_workflow, run_workflow
+            from datetime import datetime
+            
+            def _log(msg: str):
+                log_q.put(msg + "\n")
+                
+            _log(f"[{datetime.now().strftime('%H:%M:%S')}] Starting workflow...")
+            _log("Building workflow graph...")
+            workflow = build_workflow()
+            _log("Scanning local inbox for unprocessed emails...\n")
+            
+            first_stats = {}
+            all_processed = []
+            all_pending = []
+            all_errors = []
+            attempted_ids = set()
+            iterations = 0
+            
+            while iterations < 200:
+                iterations += 1
+                thread_id = f"backend-api-{datetime.utcnow().strftime('%Y%m%d-%H%M%S')}-{iterations}"
+                result = run_workflow(workflow, thread_id=thread_id, log_fn=_log)
+                
+                stats = result.get("fetch_stats") or {}
+                if iterations == 1:
+                    first_stats = stats
+                    
+                all_processed.extend(result.get("processed_email_ids", []))
+                all_pending.extend(result.get("pending_approvals", []))
+                all_errors.extend(result.get("errors", []))
+                
+                curr_id = (result.get("current_email") or {}).get("message_id")
+                if curr_id:
+                    if curr_id in attempted_ids:
+                        _log("  [no progress — email already attempted, stopping]")
+                        break
+                    attempted_ids.add(curr_id)
+                    
+                if not result.get("should_continue") or not stats.get("new_emails"):
+                    break
+                    
+            _log("\n===============================================")
+            _log("SUMMARY")
+            _log("===============================================")
+            _log(f"  Unprocessed emails found       : {first_stats.get('total_in_window', 0)}")
+            _log(f"  Likely recruitment emails      : {first_stats.get('recruitment_emails', 0)}")
+            _log("-----------------------------------------------")
+            _log(f"  Processed this run             : {len(all_processed)}")
+            _log(f"  Drafts queued for approval     : {len(all_pending)}")
+            _log(f"  Errors                         : {len(all_errors)}")
+            _log("===============================================")
+            
+            if all_pending:
+                _log("\nDrafts in Approvals tab:")
+                for a in all_pending:
+                    draft = (a.get("payload") or {}).get("draft") or {}
+                    subj = draft.get("subject") or a.get("action_type", "?")
+                    to = draft.get("to", "")
+                    line = f"  [{a.get('id', '?')[:8]}] {subj}"
+                    if to: line += f" -> {to}"
+                    _log(line)
+                    
+            _log(f"\n[{datetime.now().strftime('%H:%M:%S')}] Done.")
+        except Exception as e:
+            log_q.put(f"\n[ERROR] {e}\n")
+        finally:
+            log_q.put(None)
+            
+    async def _stream():
+        yield "```bash\n"
+        
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        
+        while True:
+            try:
+                msg = log_q.get_nowait()
+                if msg is None:
+                    break
+                yield msg
+            except Q.Empty:
+                await asyncio.sleep(0.1)
+                
+        yield "```\n\n✅ **Workflow Completed!**"
+
+    return StreamingResponse(_stream(), media_type="text/plain")
+
 @app.get("/api/approvals/{approval_id}")
 def get_approval_detail(approval_id: str):
     """Return full details for a single approval entry, including parsed payload and related data."""
@@ -237,6 +372,61 @@ def get_approval_detail(approval_id: str):
         "suggested_resume": draft.get("suggested_resume") or payload.get("suggested_resume"),
         "suggested_cover_letter": draft.get("suggested_cover_letter") or payload.get("suggested_cover_letter"),
     }
+
+from pydantic import BaseModel
+
+class ChatRequest(BaseModel):
+    message: str
+    approval_id: str | None = None
+
+class StartReviewRequest(BaseModel):
+    approval_id: str
+    type: str
+
+from fastapi.responses import JSONResponse, StreamingResponse
+
+@app.post("/api/chat/start_review")
+def start_review(req: StartReviewRequest):
+    from career_tracker.ui.approvals_logic import _generate_draft_on_demand
+    import time
+    
+    def _stream():
+        yield "```bash\n"
+        yield "> Initializing review session for " + req.approval_id[:8] + "...\n"
+        time.sleep(0.4)
+        yield "> Loading payload and checking draft status...\n"
+        time.sleep(0.6)
+        yield "> Running drafting nodes if required...\n"
+        time.sleep(0.8)
+        
+        # This will block but the above chunks are flushed to the client first.
+        draft_details = _generate_draft_on_demand(req.approval_id)
+        
+        yield "> Generation complete.\n"
+        yield "```\n\n"
+        
+        msg = f"I have pulled up the details for `{req.approval_id[:8]}`.\n\n---\n{draft_details}\n---\n\n*Would you like to **approve** this (type 'yes'), **edit** it (type feedback below), or **skip** it (type 'skip')?*"
+        yield msg
+        
+    return StreamingResponse(_stream(), media_type="text/plain")
+
+@app.post("/api/chat")
+def handle_chat(req: ChatRequest):
+    msg = req.message.strip().lower()
+    if not req.approval_id:
+        return {"reply": "I am a career assistant. Please select an item to review from the Approvals or Inbox tab.", "clearReviewId": False}
+        
+    if msg == "yes" or msg == "approve":
+        from career_tracker.ui.approvals_logic import _send_approval_immediately
+        res = _send_approval_immediately(req.approval_id, attach_cv=False)
+        return {"reply": res, "clearReviewId": True}
+        
+    if msg == "skip":
+        return {"reply": "Skipped. You can select another item.", "clearReviewId": True}
+        
+    from career_tracker.ui.approvals_logic import _rewrite_draft_with_feedback
+    res = _rewrite_draft_with_feedback(req.approval_id, req.message)
+    return {"reply": f"Here is the updated draft based on your feedback:\n\n{res}\n\n*Type 'yes' to approve.*", "clearReviewId": False}
 
 if __name__ == "__main__":
     uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=True)

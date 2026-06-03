@@ -203,7 +203,7 @@ def run_workflow(
 
     # Human-readable labels for each node
     _NODE_LABELS = {
-        "fetch_emails":           "Fetching emails from Gmail",
+        "fetch_emails":           "Fetching emails from local database",
         "classify_email":         "Classifying email",
         "extract_job_info":       "Extracting job details",
         "extract_recruiter_info": "Extracting recruiter info",

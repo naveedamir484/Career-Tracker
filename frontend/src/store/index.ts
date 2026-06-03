@@ -16,7 +16,12 @@ interface AppState {
   setChatOpen: (open: boolean) => void
   chatHistory: ChatMessage[]
   addChatMessage: (msg: ChatMessage) => void
+  updateLastMessage: (content: string | ((prev: string) => string)) => void
   clearChat: () => void
+
+  // Review State
+  activeReviewId: string | null
+  setActiveReviewId: (id: string | null) => void
 }
 
 export const useStore = create<AppState>((set) => ({
@@ -28,5 +33,16 @@ export const useStore = create<AppState>((set) => ({
   setChatOpen: (open) => set({ isChatOpen: open }),
   chatHistory: [{ role: 'assistant', content: 'Ready. Ask me anything or type **yes** to approve.' }],
   addChatMessage: (msg) => set((state) => ({ chatHistory: [...state.chatHistory, msg] })),
-  clearChat: () => set({ chatHistory: [{ role: 'assistant', content: 'Ready.' }] })
+  updateLastMessage: (content) => set((state) => {
+    const history = [...state.chatHistory]
+    if (history.length > 0) {
+      const last = history[history.length - 1]
+      last.content = typeof content === 'function' ? content(last.content) : content
+    }
+    return { chatHistory: history }
+  }),
+  clearChat: () => set({ chatHistory: [{ role: 'assistant', content: 'Ready.' }] }),
+  
+  activeReviewId: null,
+  setActiveReviewId: (id) => set({ activeReviewId: id })
 }))

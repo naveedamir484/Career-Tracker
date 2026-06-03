@@ -37,11 +37,20 @@ def _get_draft_details_for_bot(approval_id: str) -> str:
         
         p = json.loads(rows[0]["payload"] or "{}") if isinstance(rows[0]["payload"], str) else rows[0]["payload"]
         draft = p.get("draft", {}) if isinstance(p, dict) else {}
-        to = draft.get("to", "—")
-        subject = draft.get("subject", "—")
-        body = draft.get("body", "—")
+        to = draft.get("to") or "—"
+        subject = draft.get("subject") or "—"
+        body = draft.get("body") or ""
         
-        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{body}\n```"
+        reasoning = draft.get("generation_reasoning") or p.get("generation_reasoning")
+        if not reasoning or not str(reasoning).strip():
+            if "noreply" in str(to).lower() or "donotreply" in str(to).lower():
+                reasoning = "The recipient is an automated no-reply address."
+            else:
+                reasoning = "The AI determined that a response is not necessary or appropriate for this specific email."
+                
+        display_body = body.strip() if body.strip() else f"*(No email body generated. Reason: {reasoning})*"
+        
+        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{display_body}\n```"
     except Exception as e:
         return f"*(Error loading draft details: {e})*"
 

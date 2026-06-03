@@ -32,12 +32,22 @@ def main():
         shell=is_windows
     )
     
-    print("\n===================================================")
-    print("Services are starting up!")
-    print("Frontend UI: http://localhost:3000")
-    print("Backend API: http://localhost:8000/api/health")
-    print("Press Ctrl+C to stop both servers.")
-    print("===================================================\n")
+    time.sleep(3.5)
+    os.system('cls' if os.name == 'nt' else 'clear')
+    
+    print("\n" + "="*60)
+    print("🚀 Career Tracker Services Started Successfully!")
+    print("="*60)
+    print("🌐 Frontend UI:        http://localhost:3000")
+    print("⚙️  Backend API:        http://localhost:8000")
+    
+    db_path = os.path.expanduser("~/.career_tracker/db/career_tracker.db")
+    print(f"🗄️  Database (SQLite):  {db_path}")
+    print("\n📡 API UI Explorer:    http://localhost:8000/docs")
+    print("   (Click the link above to view all exposed endpoints & info)")
+    print("="*60)
+    print("Streaming live application logs below. Press Ctrl+C to stop.")
+    print("="*60 + "\n")
     
     try:
         # Keep the script running to stream logs to this terminal

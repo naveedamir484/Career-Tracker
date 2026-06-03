@@ -54,18 +54,40 @@ export default function Approvals() {
     }
   }, []);
 
-  const handleReview = (type: string, id: string) => {
+  const handleReview = async (type: string, id: string) => {
+    const setActiveReviewId = useStore.getState().setActiveReviewId;
+    setActiveReviewId(id);
     setChatOpen(true);
+    
     addChatMessage({ 
       role: 'user', 
       content: `I want to review ${type === 'email' ? 'email draft' : 'portal application'} with ID: ${id}`
     });
-    setTimeout(() => {
-      addChatMessage({ 
-        role: 'assistant', 
-        content: `I have pulled up the details for ${id}. Do you want to approve it?`
+    
+    try {
+      addChatMessage({ role: 'assistant', content: '' }); // Initial empty message
+      
+      const res = await fetch('http://localhost:8000/api/chat/start_review', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ approval_id: id, type: type })
       });
-    }, 600);
+      
+      if (!res.body) throw new Error('No response body');
+      
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value);
+        useStore.getState().updateLastMessage(prev => prev + chunk);
+      }
+    } catch (err) {
+      console.error(err);
+      useStore.getState().updateLastMessage("*(Failed to start review session. Please try again.)*");
+    }
   };
 
   return (
