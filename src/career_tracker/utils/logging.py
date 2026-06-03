@@ -59,25 +59,4 @@ def setup_logging(level: str = "INFO", json_output: bool = False) -> None:
     )
 
     # Also configure a file handler for audit logs
-    try:
-        settings = get_settings()
-        log_dir = settings.resolve_path(settings.logs_dir)
-        log_dir.mkdir(parents=True, exist_ok=True)
-        log_file = log_dir / "career_tracker.log"
-
-        file_handler = logging.FileHandler(str(log_file), encoding="utf-8")
-        file_handler.setLevel(log_level)
-
-        formatter = structlog.stdlib.ProcessorFormatter(
-            processors=[
-                *shared_processors,
-                structlog.processors.JSONRenderer(),
-            ],
-        )
-        file_handler.setFormatter(formatter)
-
-        root_logger = logging.getLogger()
-        root_logger.addHandler(file_handler)
-    except Exception:
-        # Don't crash if file logging fails
-        pass
+    pass

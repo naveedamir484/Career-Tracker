@@ -490,106 +490,87 @@ class StartReviewRequest(BaseModel):
     type: str
 
 from fastapi.responses import JSONResponse, StreamingResponse
+PORTAL_LOGS = {}
+
+@app.get("/api/chat/logs/{approval_id}")
+def get_logs(approval_id: str, offset: int = 0):
+    logs = PORTAL_LOGS.get(approval_id, [])
+    # filter out __DONE__ from actual text, we just use it as a marker
+    return {"logs": logs[offset:], "done": "__DONE__" in logs}
 
 @app.post("/api/chat/start_review")
 def start_review(req: StartReviewRequest):
     from career_tracker.ui.approvals_logic import _generate_draft_on_demand
     import time
     
-    def _stream_email():
-        yield "```bash\n"
-        yield "> Initializing review session for " + req.approval_id[:8] + "...\n"
-        time.sleep(0.4)
-        yield "> Loading payload and checking draft status...\n"
-        time.sleep(0.6)
-        yield "> Running drafting nodes if required...\n"
-        time.sleep(0.8)
-        
-        draft_details = _generate_draft_on_demand(req.approval_id)
-        
-        yield "> Generation complete.\n"
-        yield "```\n\n"
-        
-        msg = f"I have pulled up the details for `{req.approval_id[:8]}`.\n\n---\n{draft_details}\n---\n\n*Would you like to **approve** this (type 'yes'), **edit** it (type feedback below), or **skip** it (type 'skip')?*"
-        yield msg
-
-    def _stream_portal():
+    if req.type == "portal":
         import json
-        import queue as Q
         import threading
         from career_tracker.db.database import get_database
         from career_tracker.agents.browser_agent import run_apply_agent_sync
         from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
-        from career_tracker.db.repositories.event_repo import EventRepository
-        from datetime import datetime
         
-        yield "```bash\n"
-        yield "> Initializing Browser Automation for " + req.approval_id[:8] + "...\n"
+        PORTAL_LOGS[req.approval_id] = ["> Initializing Browser Automation for " + req.approval_id[:8] + "...\n\n"]
         
-        db = get_database()
-        rows = db.execute("SELECT payload FROM approval_queue WHERE id = ?", (req.approval_id,))
-        if not rows:
-            yield "> Error: Draft not found.\n```\n"
-            return
-            
-        p = json.loads(rows[0]["payload"])
-        apply_url = p.get("apply_url")
-        if not apply_url:
-            yield "> Error: No apply URL found in this entry.\n```\n"
-            return
-            
-        profile = UserProfileRepository().get_default()
-        yield f"> Launching browser for {apply_url}...\n"
-        
-        log_q = Q.Queue()
         def _log_fn(msg):
-            log_q.put(msg)
+            PORTAL_LOGS[req.approval_id].append(msg + "\n\n")
             
-        result_dict = {}
         def _worker():
             try:
+                db = get_database()
+                rows = db.execute("SELECT payload FROM approval_queue WHERE id = ?", (req.approval_id,))
+                if not rows:
+                    _log_fn("> Error: Draft not found.")
+                    return
+                    
+                p = json.loads(rows[0]["payload"])
+                apply_url = p.get("apply_url")
+                if not apply_url:
+                    _log_fn("> Error: No apply URL found in this entry.")
+                    return
+                    
+                profile = UserProfileRepository().get_default()
+                _log_fn(f"> Launching browser for {apply_url}...")
+                
                 res = run_apply_agent_sync(apply_url, profile, headless=False, log_fn=_log_fn, app_id=req.approval_id)
-                result_dict["res"] = res
+                _log_fn("\n---\n")
+                
+                if "USER_LOGIN_REQUIRED" in str(res.get("final_result", "")):
+                    _log_fn("⚠️ **Login Required**\n\nPlease log into the portal, then click **Automate Application** again!")
+                else:
+                    from datetime import datetime
+                    from career_tracker.db.repositories.event_repo import EventRepository
+                    now = datetime.utcnow().isoformat()
+                    db.execute_write("UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?", (now, req.approval_id))
+                    EventRepository().log("portal_applied", "approval", req.approval_id, {"via": "browser_agent"})
+                    _log_fn("✅ **Application successfully submitted!**")
             except Exception as e:
-                result_dict["res"] = {"success": False, "error": str(e)}
+                _log_fn(f"❌ **Error:** {str(e)}")
             finally:
-                log_q.put(None)
+                PORTAL_LOGS[req.approval_id].append("__DONE__")
                 
-        t = threading.Thread(target=_worker, daemon=True)
-        t.start()
+        threading.Thread(target=_worker, daemon=True).start()
+        return JSONResponse({"status": "started", "poll": True})
         
-        while True:
-            try:
-                msg = log_q.get(timeout=0.5)
-            except Q.Empty:
-                if not t.is_alive():
-                    break
-                continue
-                
-            if msg is None:
-                break
-                
-            yield msg + "\n"
+    elif req.type == "email":
+        def _stream_email():
+            yield "```bash\n"
+            yield "> Initializing review session for " + req.approval_id[:8] + "...\n"
+            time.sleep(0.4)
+            yield "> Loading payload and checking draft status...\n"
+            time.sleep(0.6)
+            yield "> Running drafting nodes if required...\n"
+            time.sleep(0.8)
             
-        t.join(timeout=1.0)
-        yield "```\n\n"
-        
-        res = result_dict.get("res", {})
-        if res.get("success"):
-            if "USER_LOGIN_REQUIRED" in str(res.get("final_result", "")):
-                yield "⚠️ **Login Required**\n\nPlease log into the portal, then click **Automate Application** again!"
-            else:
-                now = datetime.utcnow().isoformat()
-                db.execute_write("UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?", (now, req.approval_id))
-                EventRepository().log("portal_applied", "approval", req.approval_id, {"via": "browser_agent"})
-                yield "✅ **Application successfully submitted!**"
-        else:
-            yield f"❌ **Error:** {res.get('error')}"
-
-    if req.type == "portal":
-        return StreamingResponse(_stream_portal(), media_type="text/plain")
-    else:
-        return StreamingResponse(_stream_email(), media_type="text/plain")
+            draft_details = _generate_draft_on_demand(req.approval_id)
+            
+            yield "> Generation complete.\n"
+            yield "```\n\n"
+            
+            msg = f"I have pulled up the details for `{req.approval_id[:8]}`.\n\n---\n{draft_details}\n---\n\n*Would you like to **approve** this (type 'yes'), **edit** it (type feedback below), or **skip** it (type 'skip')?*"
+            yield msg
+            
+        return StreamingResponse(_stream_email(), media_type="text/event-stream")
 
 @app.post("/api/chat")
 def handle_chat(req: ChatRequest):
@@ -628,6 +609,11 @@ def handle_chat(req: ChatRequest):
         p = json.loads(rows[0]["payload"]) if isinstance(rows[0]["payload"], str) else rows[0]["payload"]
         
         if action_type == "agent_apply":
+            from career_tracker.agents.browser_agent import HUMAN_WAIT_EVENTS
+            if req.approval_id in HUMAN_WAIT_EVENTS:
+                HUMAN_WAIT_EVENTS[req.approval_id].set()
+                return {"reply": "✅ Received your confirmation! The agent will now continue the application process.", "clearReviewId": False}
+                
             import re
             urls = re.findall(r"https?://[^\s<>\"'\]\)]+", req.message)
             if urls:
@@ -770,7 +756,7 @@ def get_memory_graph():
         graph = build_knowledge_graph()
         return {"graph": graph}
     except Exception as e:
-        return JSONResponse(status_code=500, content={"error": str(e)})
+        return JSONResponse(status_code=500, content={"error": "Error building memory graph"})
 
 @app.get("/api/memory/{collection_name}")
 def get_memory_items(collection_name: str, limit: int = 15):

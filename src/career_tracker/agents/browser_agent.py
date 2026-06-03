@@ -13,11 +13,14 @@ logger = structlog.get_logger(__name__)
 os.environ["ANONYMIZED_TELEMETRY"] = "false"
 
 try:
-    from browser_use import Agent, Browser
+    from browser_use import Agent, Browser, Controller
     from browser_use.llm.openai.chat import ChatOpenAI
     _BROWSER_USE_AVAILABLE = True
 except ImportError:
     _BROWSER_USE_AVAILABLE = False
+
+import threading
+HUMAN_WAIT_EVENTS = {}
 
 
 def _build_apply_prompt(apply_url: str, user_profile: dict) -> str:
@@ -43,7 +46,7 @@ def _build_apply_prompt(apply_url: str, user_profile: dict) -> str:
 
 Follow these rules:
 1. Navigate to the URL and find the application form.
-2. If you hit a login wall (e.g., LinkedIn login page, Naukri login), do NOT attempt to type credentials. Instead, STOP immediately and use the `done` action to return exactly this string: "USER_LOGIN_REQUIRED".
+2. If you hit a login wall (e.g., LinkedIn login page, Naukri login), do NOT attempt to type credentials. Instead, use the `ask_human` action to pause and ask the user to log in manually. Wait for them to finish before proceeding.
 3. Fill out all required fields accurately using the Candidate Profile below.
 4. For fields like "Years of Experience" or specific skills, deduce the best answer from the Resume Text if provided, otherwise leave it blank or select a reasonable default if it's a dropdown.
 5. If there's an option to upload a resume file instead of pasting text, you CANNOT do this right now. If it forces a file upload and there is no text area fallback, you must stop and report failure.
@@ -95,11 +98,13 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
     # log in to LinkedIn on the new window, and it remembers forever.
     try:
         from browser_use.browser.profile import BrowserProfile
-        profile_path = os.path.abspath(os.path.join(os.getcwd(), "ai_agent_state.json"))
+        profile_path = os.path.abspath(os.path.join(os.getcwd(), "data", "ai_agent_profile"))
+        os.makedirs(profile_path, exist_ok=True)
         
-        # Use storage_state instead of user_data_dir. browser-use copies user_data_dir to a temp folder 
-        # and destroys it, but storage_state perfectly persists cookies to this JSON file.
-        browser_profile = BrowserProfile(storage_state=profile_path)
+        # We must use user_data_dir instead of storage_state.
+        # storage_state only saves cookies/localStorage, while user_data_dir provides true persistence
+        # (including IndexedDB which LinkedIn requires to maintain sessions).
+        browser_profile = BrowserProfile(user_data_dir=profile_path)
         
         # Try to use standard Chrome instead of downloading Chromium
         chrome_paths = [
@@ -129,14 +134,62 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
     if log_fn:
         log_fn("🤖 Agent prompt generated. Starting execution loop...")
 
+    # Initialize the controller with custom human intervention tool
+    controller = Controller()
+    
+    @controller.action('Ask user for help and wait for them to complete a manual action (like logging in)')
+    async def ask_human(message_to_human: str) -> str:
+        if log_fn:
+            log_fn(f"⚠️ PAUSED FOR HUMAN: {message_to_human}\n\nPlease perform the action in the browser, then type 'done' here in the chat to resume.")
+        
+        event = threading.Event()
+        if app_id:
+            HUMAN_WAIT_EVENTS[app_id] = event
+        else:
+            return "Cannot pause, no app_id provided. Assuming manual action completed."
+        
+        while not event.is_set():
+            await asyncio.sleep(1)
+            
+        del HUMAN_WAIT_EVENTS[app_id]
+        if log_fn:
+            log_fn(f"▶️ RESUMING: User confirmed they have completed the action.")
+        return "Human says they are done. Proceed."
+
     # Initialize the agent
     agent = Agent(
         task=prompt,
         llm=llm,
         browser=browser,
+        controller=controller,
+        step_timeout=3600,
     )
 
+    handler = None
     try:
+        if log_fn:
+            import logging
+            class LogFnHandler(logging.Handler):
+                def emit(self, record):
+                    try:
+                        if record.levelno < logging.INFO:
+                            return
+                        msg = self.format(record)
+                        # Filter to only show interesting interactive agent logs
+                        if any(x in msg for x in ["ask_human", "navigate", "Eval:", "Memory:", "Next goal:", "click", "type"]):
+                            # The message from logging.Formatter('%(message)s') is already clean
+                            clean_msg = msg.strip()
+                            # It usually starts with something like "▶️   ask_human: " or "🧠 Memory: "
+                            # which looks perfect, so we just prepend our bot icon.
+                            log_fn(f"> 🤖 {clean_msg}")
+                    except Exception:
+                        pass
+                        
+            bu_logger = logging.getLogger("browser_use")
+            handler = LogFnHandler()
+            handler.setFormatter(logging.Formatter('%(message)s'))
+            bu_logger.addHandler(handler)
+            
         # Run the agent
         # The agent returns a History object containing steps, results, and screenshots
         result = await agent.run()
@@ -196,6 +249,10 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
             "success": False,
             "error": err_msg
         }
+    finally:
+        if handler:
+            import logging
+            logging.getLogger("browser_use").removeHandler(handler)
 
 
 def run_apply_agent_sync(apply_url: str, user_profile: dict, headless: bool = False, log_fn=None, app_id: str = None) -> dict:

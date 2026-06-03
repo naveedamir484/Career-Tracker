@@ -96,6 +96,36 @@ export default function Approvals() {
         body: JSON.stringify({ approval_id: id, type: type })
       });
       
+      const contentType = res.headers.get("content-type");
+      if (contentType && contentType.includes("application/json")) {
+        const data = await res.json();
+        if (data.poll) {
+          let offset = 0;
+          let isDone = false;
+          while (!isDone) {
+            await new Promise(r => setTimeout(r, 1000));
+            try {
+              const pollRes = await fetch(`http://localhost:8000/api/chat/logs/${id}?offset=${offset}`);
+              const pollData = await pollRes.json();
+              if (pollData.logs && pollData.logs.length > 0) {
+                const newLogs = pollData.logs.filter((l: string) => l !== "__DONE__").join("");
+                if (newLogs) {
+                  useStore.getState().updateLastMessage(prev => prev + newLogs);
+                }
+                offset += pollData.logs.length;
+              }
+              if (pollData.done) {
+                isDone = true;
+              }
+            } catch (err) {
+               console.error(err);
+               break;
+            }
+          }
+          return;
+        }
+      }
+      
       if (!res.body) throw new Error('No response body');
       
       const reader = res.body.getReader();
