@@ -115,6 +115,7 @@ def get_sent_mail_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
 
 @app.get("/api/approvals/agent_apply")
 def get_agent_apply_approvals(status: str = "PENDING_APPROVAL", limit: int = 50):
+    import os
     db = _get_db()
     
     query = "SELECT id, created_at, action_type, status, payload FROM approval_queue WHERE action_type='agent_apply'"
@@ -128,7 +129,23 @@ def get_agent_apply_approvals(status: str = "PENDING_APPROVAL", limit: int = 50)
     params.append(limit)
     
     rows = db.execute(query, tuple(params))
+    
+    # Check screenshot existence for each row
+    screenshot_dir = os.path.abspath(os.path.join(os.getcwd(), "data", "screenshots"))
+    for row in rows:
+        row["has_screenshot"] = os.path.exists(os.path.join(screenshot_dir, f"{row['id']}.png"))
+    
     return {"approvals": rows}
+
+@app.get("/api/approvals/screenshot/{approval_id}")
+def get_approval_screenshot(approval_id: str):
+    import os
+    from fastapi.responses import FileResponse, JSONResponse
+    
+    screenshot_path = os.path.abspath(os.path.join(os.getcwd(), "data", "screenshots", f"{approval_id}.png"))
+    if os.path.exists(screenshot_path):
+        return FileResponse(screenshot_path, media_type="image/png")
+    return JSONResponse(status_code=404, content={"error": "Screenshot not found"})
 
 @app.get("/api/emails/{email_id}")
 def get_email_detail(email_id: str):
@@ -290,6 +307,7 @@ def run_workflow_endpoint():
 @app.get("/api/approvals/{approval_id}")
 def get_approval_detail(approval_id: str):
     """Return full details for a single approval entry, including parsed payload and related data."""
+    import os as _os
     import json as _json
     db = _get_db()
     
@@ -359,8 +377,13 @@ def get_approval_detail(approval_id: str):
         except Exception:
             pass
     
+    # Check for screenshot
+    full_id = row.get("id", "")
+    screenshot_path = _os.path.abspath(_os.path.join(_os.getcwd(), "data", "screenshots", f"{full_id}.png"))
+    has_screenshot = _os.path.exists(screenshot_path)
+    
     return {
-        "id": row.get("id"),
+        "id": full_id,
         "action_type": row.get("action_type"),
         "status": row.get("status"),
         "related_email_id": email_id,
@@ -378,6 +401,8 @@ def get_approval_detail(approval_id: str):
         "generation_reasoning": draft.get("generation_reasoning") or payload.get("generation_reasoning"),
         "suggested_resume": draft.get("suggested_resume") or payload.get("suggested_resume"),
         "suggested_cover_letter": draft.get("suggested_cover_letter") or payload.get("suggested_cover_letter"),
+        "has_screenshot": has_screenshot,
+        "screenshot_url": f"/api/approvals/screenshot/{full_id}" if has_screenshot else None,
     }
 
 from pydantic import BaseModel
@@ -556,6 +581,15 @@ def get_memory_stats():
             "count": count
         })
     return {"collections": stats}
+
+@app.get("/api/memory/graph")
+def get_memory_graph():
+    from career_tracker.memory.graph_builder import build_knowledge_graph
+    try:
+        graph = build_knowledge_graph()
+        return {"graph": graph}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
 
 @app.get("/api/memory/{collection_name}")
 def get_memory_items(collection_name: str, limit: int = 15):

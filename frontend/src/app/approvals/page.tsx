@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import axios from 'axios';
 import { useState, useCallback } from 'react';
 import { useStore } from '@/store';
-import { Send, Globe, X, Filter } from 'lucide-react';
+import { Send, Globe, X, Filter, Camera } from 'lucide-react';
 import { PreviewModal } from '@/components/PreviewModal';
 
 const getStatusBadge = (status: string) => {
@@ -30,6 +30,17 @@ export default function Approvals() {
   const [previewData, setPreviewData] = useState<any>(null);
   const [previewTitle, setPreviewTitle] = useState('');
   const [previewLoading, setPreviewLoading] = useState(false);
+
+  // Screenshot modal state
+  const [screenshotOpen, setScreenshotOpen] = useState(false);
+  const [screenshotUrl, setScreenshotUrl] = useState('');
+  const [screenshotTitle, setScreenshotTitle] = useState('');
+
+  const handleViewScreenshot = useCallback((id: string, title: string) => {
+    setScreenshotUrl(`http://localhost:8000/api/approvals/screenshot/${id}`);
+    setScreenshotTitle(title);
+    setScreenshotOpen(true);
+  }, []);
 
   // Filter state
   const [statusFilter, setStatusFilter] = useState('PENDING_APPROVAL');
@@ -237,9 +248,23 @@ export default function Approvals() {
                 >
                   <div className="flex justify-between items-start mb-3">
                     {getStatusBadge(row.status)}
-                    <span className="text-xs text-slate-500 font-mono">
-                      {row.id.substring(0, 8)}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      {row.has_screenshot && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleViewScreenshot(row.id, payload.job_title || payload.email_subject || 'Application');
+                          }}
+                          className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20 transition-colors"
+                          title="View application screenshot"
+                        >
+                          <Camera size={14} />
+                        </button>
+                      )}
+                      <span className="text-xs text-slate-500 font-mono">
+                        {row.id.substring(0, 8)}
+                      </span>
+                    </div>
                   </div>
                   <h4 className="font-semibold text-slate-200 mb-1 break-words">
                     {payload.job_title || payload.email_subject || 'Application'}
@@ -262,26 +287,22 @@ export default function Approvals() {
                     )}
                   </div>
                   
-                  <div className="flex gap-2 mt-auto pt-4 border-t border-slate-800/50 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {row.status === 'PENDING_APPROVAL' ? (
-                      <>
-                        <button 
-                          onClick={(e) => { e.stopPropagation(); handleReview('portal', row.id); }}
-                          className="flex-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold py-1.5 rounded-lg text-sm transition-colors"
-                        >
-                          Automate Application
-                        </button>
-                        <button 
-                          onClick={(e) => e.stopPropagation()}
-                          className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors border border-slate-700"
-                        >
-                          <X size={18} />
-                        </button>
-                      </>
-                    ) : (
-                      <div className="flex-1 text-center py-1.5 text-xs text-slate-500 italic">No actions available</div>
-                    )}
-                  </div>
+                  {row.status === 'PENDING_APPROVAL' ? (
+                    <div className="flex gap-2 mt-auto pt-4 border-t border-slate-800/50 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <button 
+                        onClick={(e) => { e.stopPropagation(); handleReview('portal', row.id); }}
+                        className="flex-1 bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold py-1.5 rounded-lg text-sm transition-colors"
+                      >
+                        Automate Application
+                      </button>
+                      <button 
+                        onClick={(e) => e.stopPropagation()}
+                        className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors border border-slate-700"
+                      >
+                        <X size={18} />
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               )
             })}
@@ -303,6 +324,46 @@ export default function Approvals() {
         data={previewData}
         isLoading={previewLoading}
       />
+
+      {/* Screenshot Popup */}
+      {screenshotOpen && (
+        <div 
+          className="fixed inset-0 z-[9999] flex items-center justify-center p-6"
+          onClick={() => setScreenshotOpen(false)}
+        >
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm animate-in fade-in duration-200" />
+          <div 
+            className="relative max-w-4xl max-h-[85vh] w-full bg-[#0f172a] border border-slate-700/80 rounded-2xl shadow-2xl shadow-black/50 flex flex-col animate-in fade-in zoom-in-95 duration-300 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Header */}
+            <div className="flex items-center justify-between px-5 py-3 border-b border-slate-800 bg-slate-900/60 shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="p-1.5 bg-emerald-500/10 rounded-lg">
+                  <Camera size={16} className="text-emerald-400" />
+                </div>
+                <h3 className="text-sm font-semibold text-slate-200 truncate">
+                  Screenshot — {screenshotTitle}
+                </h3>
+              </div>
+              <button
+                onClick={() => setScreenshotOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            {/* Image */}
+            <div className="flex-1 overflow-auto p-4 flex items-center justify-center bg-slate-950/50">
+              <img
+                src={screenshotUrl}
+                alt="Application proof screenshot"
+                className="max-w-full max-h-[70vh] object-contain rounded-lg border border-slate-800"
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

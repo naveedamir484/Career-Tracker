@@ -45,8 +45,8 @@ export function Chatbot() {
     <>
       <div 
         className={cn(
-          "fixed bottom-24 right-8 w-[400px] h-[600px] max-h-[80vh] bg-slate-900/95 backdrop-blur-xl border border-slate-700/50 rounded-2xl shadow-2xl flex flex-col overflow-hidden z-[50000] transition-all duration-300 ease-out",
-          isChatOpen ? "translate-y-0 opacity-100 pointer-events-auto" : "translate-y-4 opacity-0 pointer-events-none"
+          "fixed top-24 right-8 w-[400px] h-[600px] max-h-[80vh] bg-slate-900/95 backdrop-blur-xl border border-slate-700/50 rounded-2xl shadow-2xl flex flex-col overflow-hidden z-[50000] transition-all duration-300 ease-out",
+          isChatOpen ? "translate-y-0 opacity-100 pointer-events-auto" : "-translate-y-4 opacity-0 pointer-events-none"
         )}
       >
         <div className="px-6 py-4 border-b border-slate-700/50 bg-slate-800/50 flex justify-between items-center">
@@ -114,7 +114,7 @@ export function Chatbot() {
 
       <button 
         onClick={() => setChatOpen(!isChatOpen)}
-        className="fixed bottom-8 right-8 w-14 h-14 bg-gradient-to-br from-indigo-500 to-purple-600 hover:from-indigo-400 hover:to-purple-500 rounded-full flex items-center justify-center text-white shadow-xl shadow-indigo-500/20 z-[49999] transition-transform hover:scale-110 active:scale-95"
+        className="fixed top-6 right-8 w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-600 hover:from-indigo-400 hover:to-purple-500 rounded-full flex items-center justify-center text-white shadow-xl shadow-indigo-500/20 z-[49999] transition-transform hover:scale-110 active:scale-95"
       >
         <Bot size={24} />
       </button>

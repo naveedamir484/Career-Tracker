@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from 'react';
-import { X, Mail, Briefcase, User, FileText, Sparkles, ExternalLink, Clock } from 'lucide-react';
+import { X, Mail, Briefcase, User, FileText, Sparkles, ExternalLink, Clock, Camera } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type PreviewModalProps = {
@@ -172,6 +172,35 @@ function ApprovalPreview({ data }: { data: any }) {
         <span>Status: <strong>{data.status}</strong></span>
         <span className="ml-auto text-xs font-mono opacity-60">{data.id?.substring(0, 8)}...</span>
       </div>
+
+      {/* Screenshot Proof */}
+      {data.has_screenshot && data.screenshot_url && (
+        <InfoCard title="Application Proof — Screenshot" icon={<Camera size={16} className="text-emerald-400" />}>
+          <div className="relative rounded-lg overflow-hidden border border-slate-700/50 bg-slate-950">
+            <a 
+              href={`http://localhost:8000${data.screenshot_url}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="block group/img"
+            >
+              <img
+                src={`http://localhost:8000${data.screenshot_url}`}
+                alt="Application screenshot proof"
+                className="w-full max-h-[500px] object-contain transition-transform duration-300 group-hover/img:scale-[1.02]"
+                loading="lazy"
+              />
+              <div className="absolute inset-0 bg-black/0 group-hover/img:bg-black/20 transition-colors duration-200 flex items-center justify-center">
+                <span className="opacity-0 group-hover/img:opacity-100 transition-opacity duration-200 text-white text-sm font-medium bg-black/60 px-4 py-2 rounded-lg backdrop-blur-sm">
+                  Click to view full size
+                </span>
+              </div>
+            </a>
+          </div>
+          <p className="text-xs text-slate-500 mt-3 text-center italic">
+            Captured after the agent completed the application process.
+          </p>
+        </InfoCard>
+      )}
 
       {/* Draft Email Content */}
       {hasDraft && (
