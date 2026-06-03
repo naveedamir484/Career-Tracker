@@ -303,8 +303,20 @@ export default function Inbox() {
                       <td className="px-6 py-4 text-slate-300 max-w-[200px] truncate">
                         {row.sender || 'Unknown'}
                       </td>
-                      <td className="px-6 py-4 text-slate-200 max-w-[400px] truncate font-medium group-hover:text-sky-400 transition-colors">
-                        {row.subject || '(No Subject)'}
+                      <td className="px-6 py-4 text-slate-200 max-w-[400px] font-medium transition-colors">
+                        <div className="flex items-center gap-2">
+                          <span className="truncate group-hover:text-sky-400">{row.subject || '(No Subject)'}</span>
+                          {row.labels && typeof row.labels === 'string' && row.labels.includes('"suspicious"') && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/20 text-rose-400 border border-rose-500/30 shrink-0 uppercase">
+                              Suspicious
+                            </span>
+                          )}
+                          {row.labels && typeof row.labels === 'string' && row.labels.includes('"spam"') && (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-orange-500/20 text-orange-400 border border-orange-500/30 shrink-0 uppercase">
+                              Spam
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="px-6 py-4">
                         <StatusDropdown

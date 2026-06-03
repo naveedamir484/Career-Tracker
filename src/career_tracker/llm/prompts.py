@@ -28,10 +28,14 @@ Rules:
 5. If confidence is below 0.6, classify as HUMAN_REVIEW.
 6. Generic job board alerts (Indeed, LinkedIn digest) → IGNORE.
 
+Additionally, evaluate if the email is suspicious or spam:
+- Set `is_suspicious=true` if it looks like a phishing attempt, scam, or contains suspicious links or sender details.
+
 Return your analysis as structured JSON with:
 - category: The classification category
 - confidence: A float between 0.0 and 1.0 indicating how confident you are
-- reasoning: A brief explanation of why you chose this category\
+- reasoning: A brief explanation of why you chose this category
+- is_suspicious: A boolean indicating if the email is suspicious or spam\
 """
 
 CLASSIFY_EMAIL_USER = """\
@@ -129,6 +133,7 @@ Guidelines:
 7. Use a professional sign-off.
 8. Do NOT fabricate qualifications or experience.
 9. ALWAYS generate a full draft body, EVEN IF the sender appears to be an automated or 'no-reply' address. The user will manually review and decide whether to send it.
+10. If the email explicitly asks for a CV or resume, ensure you mention in the draft body that you have attached it, AND set `suggested_resume` to a filename.
 
 User Preferences & Instructions:
 {user_preferences}

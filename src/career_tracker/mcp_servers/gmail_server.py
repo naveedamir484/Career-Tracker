@@ -175,14 +175,12 @@ def list_unread_emails(max_results: int = 20, label: str = "INBOX") -> list[dict
 def fetch_recent_emails(
     hours: int = 24,
     max_results: int = 50,
-    label: str = "INBOX",
 ) -> dict:
     """Fetch all emails from the last N hours with full counts for the funnel display.
 
     Args:
         hours: Look-back window in hours (default 24).
         max_results: Maximum emails to fetch in the window (default 50).
-        label: Gmail label filter (default INBOX).
 
     Returns:
         Dict with:
@@ -193,14 +191,13 @@ def fetch_recent_emails(
     service = _get_gmail_service()
 
     # Gmail search query for time window
-    query = f"newer_than:{hours}h"
+    query = f"newer_than:{hours}h (in:inbox OR in:spam)"
 
     results = (
         service.users()
         .messages()
         .list(
             userId="me",
-            labelIds=[label],
             q=query,
             maxResults=max_results,
         )

@@ -44,18 +44,24 @@ _ANTI_KEYWORDS = _re.compile(
 )
 
 
-def _extract_apply_url(text: str) -> str:
-    """Extract the most likely job-application URL from an email body.
+def _extract_apply_url(text: str, html: str = "") -> str:
+    """Extract the most likely job-application URL from an email body and HTML.
 
     Strategy:
-    1. Find all https?:// URLs.
-    2. Prefer URLs that contain a known portal keyword.
-    3. Fall back to the first URL found.
-    4. Return empty string if no URL exists.
+    1. Find all https?:// URLs in text.
+    2. Extract all href=... URLs from HTML.
+    3. Filter out unsubscribe/profile links.
+    4. Prefer URLs that contain a known portal keyword.
+    5. Fall back to the first URL found.
+    6. Return empty string if no URL exists.
     """
-    if not text:
-        return ""
-    urls = _URL_PATTERN.findall(text)
+    urls = []
+    if text:
+        urls.extend(_URL_PATTERN.findall(text))
+    if html:
+        hrefs = _re.findall(r'href=[\'"]?(https?://[^\'" >]+)', html, _re.IGNORECASE)
+        urls.extend(hrefs)
+        
     if not urls:
         return ""
         
@@ -111,7 +117,8 @@ def human_approval_node(state: WorkflowState) -> dict:
         # No draft generated → this is a portal / manual-link application.
         # Extract the apply URL from the email body so the user can click it.
         email_body = current_email.get("body_text", "") if current_email else ""
-        apply_url = _extract_apply_url(email_body)
+        email_html = current_email.get("body_html", "") if current_email else ""
+        apply_url = _extract_apply_url(email_body, email_html)
         action_type = "agent_apply"
         payload = {
             "draft": None,

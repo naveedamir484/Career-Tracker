@@ -50,7 +50,14 @@ def _get_draft_details_for_bot(approval_id: str) -> str:
                 
         display_body = body.strip() if body.strip() else f"*(No email body generated. Reason: {reasoning})*"
         
-        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{display_body}\n```"
+        # Check if AI suggested a resume
+        suggested_resume = draft.get("suggested_resume") or p.get("suggested_resume")
+        if suggested_resume:
+            prompt_footer = "*Would you like to **approve** this (type 'yes' - 📎 CV will be attached automatically), **edit** it (type feedback), or **skip** (type 'skip')?*"
+        else:
+            prompt_footer = "*Would you like to **approve** this (type 'yes' or 'yes with cv' to attach CV), **edit** it (type feedback), or **skip** (type 'skip')?*"
+            
+        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{display_body}\n```\n\n{prompt_footer}"
     except Exception as e:
         return f"*(Error loading draft details: {e})*"
 
@@ -156,7 +163,14 @@ def _generate_draft_on_demand(approval_id: str) -> str:
         subject = draft.get("subject", "—")
         body = draft.get("body", "—")
         
-        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{body}\n```"
+        # Check if AI suggested a resume
+        suggested_resume = draft.get("suggested_resume") or payload.get("suggested_resume")
+        if suggested_resume:
+            prompt_footer = "*Would you like to **approve** this (type 'yes' - 📎 CV will be attached automatically), **edit** it (type feedback), or **skip** (type 'skip')?*"
+        else:
+            prompt_footer = "*Would you like to **approve** this (type 'yes' or 'yes with cv' to attach CV), **edit** it (type feedback), or **skip** (type 'skip')?*"
+            
+        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{body}\n```\n\n{prompt_footer}"
     except Exception as e:
         import traceback
         return f"*(Error generating draft reply: {e}\n{traceback.format_exc()})*"
@@ -267,22 +281,41 @@ def _rewrite_draft_with_feedback(approval_id: str, feedback: str) -> str:
         subject = draft.get("subject", "—")
         body = draft.get("body", "—")
         
+        original_email_body = p.get("email_body", "")
+        
+        # Fetch user profile to populate details instead of placeholders
+        user_profile_str = ""
+        try:
+            from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+            profile = UserProfileRepository().get_default()
+            if profile:
+                user_profile_str = json.dumps(profile, indent=2, default=str)
+        except Exception:
+            pass
+            
         settings = _get_settings()
         system_prompt = f"""\
-You are an expert career assistant. The user wants to edit an email drafted to a recruiter/employer.
-Rewrite the email body based strictly on their feedback. Maintain a highly professional, polite, and engaging tone.
+You are an expert career assistant. The user wants to edit an email drafted to a recruiter/employer, or generate one from scratch if the current draft is empty.
+Rewrite or generate the email body based strictly on their feedback. Maintain a highly professional, polite, and engaging tone.
+If you need to sign off the email, USE the user's actual name and contact details from the user profile. Do NOT use placeholders like [Your Name] or [Your Phone Number].
 
-CURRENT EMAIL DETAILS:
+USER PROFILE (Use this for your signature/contact details):
+{user_profile_str or "No profile available. Try to infer name from context or leave minimal."}
+
+ORIGINAL RECEIVED EMAIL:
+{original_email_body}
+
+CURRENT DRAFT DETAILS:
 To: {to}
 Subject: {subject}
 
-CURRENT EMAIL BODY:
+CURRENT DRAFT BODY:
 {body}
 
 USER FEEDBACK:
 {feedback}
 
-Output ONLY the rewritten email body. Do not include any introductory or concluding text, no subject line, no markdown backticks around the text unless it is part of the email body itself.
+Output ONLY the final email body. Do not include any introductory or concluding text, no subject line, no markdown backticks around the text unless it is part of the email body itself.
 """
         
         from openai import OpenAI
@@ -317,7 +350,14 @@ Output ONLY the rewritten email body. Do not include any introductory or conclud
             (json.dumps(p), approval_id)
         )
         
-        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{new_body}\n```"
+        # Check if AI suggested a resume
+        suggested_resume = draft.get("suggested_resume") or p.get("suggested_resume")
+        if suggested_resume:
+            prompt_footer = "*Type 'yes' to approve (📎 CV will be attached automatically).*"
+        else:
+            prompt_footer = "*Type 'yes' to approve (or 'yes with cv' to attach CV).*"
+            
+        return f"**Draft ID:** `{approval_id[:8]}`\n**To:** {to}\n**Subject:** {subject}\n\n**Email Body:**\n```\n{new_body}\n```\n\n{prompt_footer}"
     except Exception as e:
         return f"*(Failed to rewrite draft: {e})*\n\n**Email Body:**\n```\n{body}\n```"
 

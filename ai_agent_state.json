@@ -35,7 +35,7 @@
             "value": "\"v=2&41915b9b-5d56-4bcd-807d-44e88e7659ef\"",
             "domain": ".linkedin.com",
             "path": "/",
-            "expires": 1811938350.930483,
+            "expires": 1812017574.451256,
             "size": 49,
             "httpOnly": false,
             "secure": true,
@@ -62,11 +62,11 @@
         },
         {
             "name": "lidc",
-            "value": "\"b=VB63:s=V:r=V:a=V:p=V:g=6725:u=73:x=1:i=1780402350:t=1780486625:v=2:sig=AQGJ96cQFeU9IyYvAMaFmWNp_Z8SL8FN\"",
+            "value": "\"b=VGST08:s=V:r=V:a=V:p=V:g=3448:u=1:x=1:i=1780481573:t=1780567973:v=2:sig=AQFHUhxl4V8c0Yrf0gfIkNjUuJNZvZFi\"",
             "domain": ".linkedin.com",
             "path": "/",
-            "expires": 1780486625.732312,
-            "size": 111,
+            "expires": 1780567974.451424,
+            "size": 112,
             "httpOnly": false,
             "secure": true,
             "session": false,
@@ -107,11 +107,11 @@
         },
         {
             "name": "NID",
-            "value": "531=LZn1oRn_ASbrtTTtM_q-B0V4g9iNch4wFSXQw2C0gXY3xKAC1KRs_TbMdzEC_Sy5GWYjTrdhlhpZAOFkbkkiCfJBC4T8unKcTW3aDlwsx9spIatnh_8IETRCHm160xIlsFTTXclk_fm55IbvxNSsvQIcEOgDNRitaYkMfKoz_zgQvVFzd6AizYl5mXdAQP3avcxQEg",
+            "value": "531=P0WVtQO0GXMKV7C4xJ_Ck2mOETc4h1LU5BY-NxwSdHF9v2NIAzmnWHKe-wM1lvy_5vZFyH_iJmdlcW_CnsMuukpVsl9xKAHTL33lBW4Hh69s2OP6U_ftLr_2oOpJDE6wcWqOrgAAL3--KbaF6YP4LAVC6sdIdQ6p4tS1ViYSVVvglRiXYTzNygRi47nw6wuUEsfXOgw",
             "domain": ".google.com",
             "path": "/",
-            "expires": 1796213541.927608,
-            "size": 205,
+            "expires": 1796293052.362028,
+            "size": 206,
             "httpOnly": true,
             "secure": true,
             "session": false,
@@ -285,11 +285,11 @@
         },
         {
             "name": "IDE",
-            "value": "AHWqTUnGM8veP6fut7TJTtOPJYnB3BGlb_ulX33EFWHKPwB6ojh8gwN3th43c9j8",
+            "value": "AHWqTUmF5AjDfQiUsEQsUKfW4eyZwslKXyyNIfrurIjLFAccd6pOHNTXj_YVES1Ayns",
             "domain": ".doubleclick.net",
             "path": "/",
-            "expires": 1814960156.012052,
-            "size": 67,
+            "expires": 1815041572.51342,
+            "size": 70,
             "httpOnly": true,
             "secure": true,
             "session": false,
@@ -1227,7 +1227,7 @@
             "value": "ecd84763-315c-4cdd-ae57-d95256a1c77e",
             "domain": ".linkedin.com",
             "path": "/",
-            "expires": 1788178349.930352,
+            "expires": 1788257573.450927,
             "size": 43,
             "httpOnly": false,
             "secure": true,
@@ -1752,6 +1752,327 @@
             "priority": "Medium",
             "sourceScheme": "Secure",
             "sourcePort": 443
+        },
+        {
+            "name": "_t_ds",
+            "value": "17dd2f2f1780481566-2417dd2f2f-017dd2f2f",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1812017567.040941,
+            "size": 44,
+            "httpOnly": true,
+            "secure": true,
+            "session": false,
+            "sameSite": "None",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443,
+            "partitionKey": {
+                "topLevelSite": "https://hirist.tech",
+                "hasCrossSiteAncestor": false
+            }
+        },
+        {
+            "name": "ak_bmsc",
+            "value": "11337C0B4A11C6EADFB26A352F64AF84~000000000000000000000000000000~YAAQlNcLF9ecR4meAQAAnKf4jACB1SoOwynXn7xr8bZxQTGOA7v9kikqQeRByRK83N3+x5dxi544eyT+piIQQLthr5jdPU73ptVSu5dm3E2YvrKiCd/ABKmQd0hQv6chrkkKerpMIottVUkrPaKGPqKDgKlEzoGGaA/NBBtoNV0aaHsIGEhYBq3gpkqaT2UcsKMEca3VeRZCPkew/Zj1iGhacP1yocj1DBEn/w8Qt7YHuFrc8E5dRfhV8v7SmMrsNnyoYPNQLZwPerXqKpxji21Yk8MTYBj/8FOWgcB1pgdqGSk1XNOTklRZtEoU+fththLTyTTzG4bvvdestqEgCfTO22MSc6Vm9QvVuCAsjmjIDlxK3i10NFqaTixU1H6m6q4aMrM4Q+U4SF2y9j8=",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1780488767.041101,
+            "size": 475,
+            "httpOnly": true,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_gcl_au",
+            "value": "1.1.2052831763.1780481568",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1788257568,
+            "size": 32,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_gid",
+            "value": "GA1.2.974462066.1780481569",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1780567968,
+            "size": 30,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_gat_gtag_UA_33517701_1",
+            "value": "1",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1780481628,
+            "size": 24,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "RT",
+            "value": "\"z=1&dm=logs.hirist.tech&si=d75ea174-51e5-4588-ae90-3404f27562a5&ss=mpxwr5h0&sl=1&tt=7g&rl=1&ld=1hv\"",
+            "domain": ".logs.hirist.tech",
+            "path": "/",
+            "expires": 1781086368,
+            "size": 102,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "sameSite": "Lax",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_ga",
+            "value": "GA1.1.1969153385.1780481569",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1815041569.384796,
+            "size": 30,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_rdt_uuid",
+            "value": "1780481569593.0a33b35e-cf80-4f74-8127-94a20cb8fc6d",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1788257569,
+            "size": 59,
+            "httpOnly": false,
+            "secure": true,
+            "session": false,
+            "sameSite": "Strict",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_fbp",
+            "value": "fb.1.1780481574147.411503571237753649",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1788257574,
+            "size": 41,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "sameSite": "Lax",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "PHPSESSID",
+            "value": "9cb698e7fe254e968330bc404d765378",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1811585575.462073,
+            "size": 41,
+            "httpOnly": true,
+            "secure": true,
+            "session": false,
+            "sameSite": "Lax",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "g_state",
+            "value": "{\"i_l\":0,\"i_ll\":1780481577469,\"i_b\":\"Ac0a0pbLgA6h/HnctkWVNrZNoAdeBJueR0Qwk3upaXo\",\"i_e\":{\"enable_itp_optimization\":0},\"i_et\":1780481577464}",
+            "domain": "www.hirist.tech",
+            "path": "/",
+            "expires": 1796033577,
+            "size": 146,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_ga_R75Z4SH027",
+            "value": "GS2.1.s1780481569$o1$g0$t1780481579$j50$l0$h0",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1815041579.767783,
+            "size": 59,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_rdt_pn",
+            "value": ":225~3084963c5ff341e107455f7b7db456a935d2d64193beb322bb0fcc0ebb5d0c0c|225~e20d8e319f817ebad3849c46fb9d92d4cdab80813c851585f89c383ed1a21fc4|225~54db0c8602042613385f465189bc3a8c0cb2d5f78a409127315f6599e2445fa4|225~f5cdd6e5260e13ebc155d3a9c106c3b8181ae17ab8b38c0eaca943be1e1323e4|225~859c5aff280616b0d12b426f734d4e0ca200868a22cafa351a7593c36daaa138",
+            "domain": ".hirist.tech",
+            "path": "/",
+            "expires": 1788257605,
+            "size": 352,
+            "httpOnly": false,
+            "secure": true,
+            "session": false,
+            "sameSite": "Strict",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "MYNAUKBMS[resolution]",
+            "value": "1540",
+            "domain": "www.naukri.com",
+            "path": "/nlogin",
+            "expires": -1,
+            "size": 25,
+            "httpOnly": false,
+            "secure": false,
+            "session": true,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_t_ds",
+            "value": "1d55e1df1780481852-81d55e1df-01d55e1df",
+            "domain": ".naukri.com",
+            "path": "/",
+            "expires": 1812017852.506547,
+            "size": 43,
+            "httpOnly": true,
+            "secure": true,
+            "session": false,
+            "sameSite": "Lax",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "J",
+            "value": "0",
+            "domain": ".naukri.com",
+            "path": "/",
+            "expires": 1812017855.306652,
+            "size": 2,
+            "httpOnly": true,
+            "secure": true,
+            "session": false,
+            "sameSite": "Lax",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_t_ds",
+            "value": "5673471013597089372763-1780481852.917",
+            "domain": ".logs.infoedgeindia.com",
+            "path": "/",
+            "expires": 1812017853.400626,
+            "size": 42,
+            "httpOnly": false,
+            "secure": true,
+            "session": false,
+            "sameSite": "None",
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_gcl_au",
+            "value": "1.1.1697123955.1780481854",
+            "domain": ".naukri.com",
+            "path": "/",
+            "expires": 1788257854,
+            "size": 32,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "ak_bmsc",
+            "value": "20188777617471AE33CB594B8DC9A8E8~000000000000000000000000000000~YAAQjdcLF8Rs/4meAQAAxgb9jACSI7hwtMpqtSJIHP+CCd5RbZIglrUm6xgQkSkWrDm1YiDO6lgAMu/U6DUD+KsUkTJIq9Hij7bWdQfOOdpjnB5EeW6UUUEPjS/tPKpcGobGCCruDDCqQ7AZukJUOhvHnQb3SqMGn++yTixZhnnJqy1ymKGhZih9/Z5U4AG/R47oF/wGS2+KLKaYEa3dMu7uqx7Xjq5s5XljIGaHdf9t1iO3WJeY14odKoQTLimu1c7gXKPZ0qnrlXL44pDIONot5R8Ami98Z7WlQP4ggz+AqWtSy8slgGxx4cPL7J4nVFggfzYS6WuCH601TFWNrphBlc8gtBxAw+hqJVzAn3ld7vk4qxbDrgHistR9NsnUoCCy1ek2Uyr5+NAkyxeprY3d0lZtVGp4sW2RaMJZKS3MVYIutY2STXb1cWl8D10dpEV7WvAIsfc4SN5jWHxiXQ==",
+            "domain": ".naukri.com",
+            "path": "/",
+            "expires": 1780489052.763933,
+            "size": 543,
+            "httpOnly": true,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_ga",
+            "value": "GA1.1.1645979030.1780481854",
+            "domain": ".naukri.com",
+            "path": "/",
+            "expires": 1815041854.441318,
+            "size": 30,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "_ga_K2YBNZVRLL",
+            "value": "GS2.1.s1780481854$o1$g0$t1780481854$j60$l0$h0",
+            "domain": ".naukri.com",
+            "path": "/",
+            "expires": 1815041854.462639,
+            "size": 59,
+            "httpOnly": false,
+            "secure": false,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
+        },
+        {
+            "name": "bm_sv",
+            "value": "4314F99043FDC6A382FCFA373E6C1E3C~YAAQjdcLF3xw/4meAQAAngv9jAD4hM1ELEKTqAdwyhSBDwzq1DVGGqk1+k4yXGND4NRvADNB10JqE7j8eLabtgZbUjLgFoLXMRfWaIRlI6/phJJojNxae908WQPtyJMPeJU9GVUhng3gkwN3tHnY8QA4eklAMQ7jrYSFi1cEY34u54KcHmt8ZfQJi7K4FpK+k3LDd6Aaew7ClGYwKgBlTcS7GVo1QxmQGMYBwwcCdq5A1nPCHP/O5VqZaAN7cMt5~1",
+            "domain": ".naukri.com",
+            "path": "/",
+            "expires": 1780489054.826249,
+            "size": 296,
+            "httpOnly": false,
+            "secure": true,
+            "session": false,
+            "priority": "Medium",
+            "sourceScheme": "Secure",
+            "sourcePort": 443
         }
     ],
     "origins": [
@@ -1888,6 +2209,108 @@
                 {
                     "name": "lastPage",
                     "value": "{\"url\":\"/talent/all-opportunities\"}"
+                }
+            ]
+        },
+        {
+            "origin": "https://www.hirist.tech",
+            "localStorage": [
+                {
+                    "name": "version_ub",
+                    "value": "4"
+                },
+                {
+                    "name": "lastExternalReferrerTime",
+                    "value": "1780481574131"
+                },
+                {
+                    "name": "eventName_ub",
+                    "value": "\"appDownloadLinkageView\""
+                },
+                {
+                    "name": "eventId_ub",
+                    "value": "\"260c094e-2d4a-ef74-4abe-43887cf988ca-KQ86-1780481576404\""
+                },
+                {
+                    "name": "cnid_ub",
+                    "value": "\"\""
+                },
+                {
+                    "name": "deviceId_ub",
+                    "value": "\"260c094e-2d4a-ef74-4abe-43887cf988ca\""
+                },
+                {
+                    "name": "lastExternalReferrer",
+                    "value": "empty"
+                },
+                {
+                    "name": "uniqueDid_ub",
+                    "value": "\"260c094e-2d4a-ef74-4abe-43887cf988ca-rbwI-1780481575563\""
+                },
+                {
+                    "name": "_gcl_ls",
+                    "value": "{\"schema\":\"gcl\",\"version\":1,\"gcl_ctr\":{\"value\":{\"value\":0,\"timeouts\":0,\"errors\":0,\"eopCount\":0,\"creationTimeMs\":1780481568292},\"expires\":1788257568292}}"
+                },
+                {
+                    "name": "multiApplyTooltipShown",
+                    "value": "true"
+                },
+                {
+                    "name": "li_adsId",
+                    "value": "9616569e-e319-4e32-bfdd-05093b88b609"
+                }
+            ],
+            "sessionStorage": [
+                {
+                    "name": "device",
+                    "value": "web"
+                },
+                {
+                    "name": "deviceType",
+                    "value": "web"
+                }
+            ]
+        },
+        {
+            "origin": "https://www.naukri.com",
+            "localStorage": [
+                {
+                    "name": "tdsLogEpoch1_0",
+                    "value": "1780481852794"
+                },
+                {
+                    "name": "version_ub",
+                    "value": "4"
+                },
+                {
+                    "name": "eventName_ub",
+                    "value": "\"loginView\""
+                },
+                {
+                    "name": "eventId_ub",
+                    "value": "\"ff04e1b4-47d1-4224-4806-6cd33a9f5873-1780481854630\""
+                },
+                {
+                    "name": "cnid_ub",
+                    "value": "\"\""
+                },
+                {
+                    "name": "deviceId_ub",
+                    "value": "\"ff04e1b4-47d1-4224-4806-6cd33a9f5873\""
+                },
+                {
+                    "name": "uniqueDid_ub",
+                    "value": "\"ff04e1b4-47d1-4224-4806-6cd33a9f5873-1780481854630\""
+                },
+                {
+                    "name": "_gcl_ls",
+                    "value": "{\"schema\":\"gcl\",\"version\":1,\"gcl_ctr\":{\"value\":{\"value\":1,\"timeouts\":0,\"errors\":0,\"eopCount\":0,\"creationTimeMs\":1780481854025},\"expires\":1788257854025}}"
+                }
+            ],
+            "sessionStorage": [
+                {
+                    "name": "uniqueFlag",
+                    "value": "gDDCMHLFLnEStpH"
                 }
             ]
         }

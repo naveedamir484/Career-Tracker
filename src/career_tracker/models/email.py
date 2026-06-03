@@ -68,6 +68,7 @@ class EmailClassification(BaseModel):
     category: EmailCategory
     confidence: float = Field(ge=0.0, le=1.0, description="Classification confidence 0-1")
     reasoning: str = Field(description="Why the email was classified this way")
+    is_suspicious: bool = Field(default=False, description="Whether the email seems suspicious/spammy")
 
 
 class DraftReply(BaseModel):

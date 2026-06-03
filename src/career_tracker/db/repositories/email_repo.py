@@ -77,6 +77,22 @@ class EmailRepository:
         if classification.category.value in ("IGNORE", "REJECTION"):
             status = "REJECTED"
 
+        if getattr(classification, "is_suspicious", False):
+            row = self.get_by_id(message_id)
+            if row and row["labels"]:
+                try:
+                    labels = json.loads(row["labels"])
+                    if "suspicious" not in labels:
+                        labels.append("suspicious")
+                    if "spam" not in labels:
+                        labels.append("spam")
+                    self._db.execute_write(
+                        "UPDATE emails SET labels = ? WHERE id = ?",
+                        (json.dumps(labels), message_id)
+                    )
+                except Exception as e:
+                    logger.error("email.update_labels_error", error=str(e))
+
         self._db.execute_write(
             """UPDATE emails SET
                 category = ?, classification_confidence = ?,

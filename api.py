@@ -130,7 +130,7 @@ def get_emails(status: str = "ALL", limit: int = 50, page: int = 1, search: str 
     offset = (page - 1) * limit
     
     count_query = "SELECT COUNT(*) as cnt FROM emails"
-    query = "SELECT id, date, sender, subject, status FROM emails"
+    query = "SELECT id, date, sender, subject, status, labels FROM emails"
     params = []
     conditions = []
     
@@ -496,7 +496,7 @@ def start_review(req: StartReviewRequest):
     from career_tracker.ui.approvals_logic import _generate_draft_on_demand
     import time
     
-    def _stream():
+    def _stream_email():
         yield "```bash\n"
         yield "> Initializing review session for " + req.approval_id[:8] + "...\n"
         time.sleep(0.4)
@@ -505,7 +505,6 @@ def start_review(req: StartReviewRequest):
         yield "> Running drafting nodes if required...\n"
         time.sleep(0.8)
         
-        # This will block but the above chunks are flushed to the client first.
         draft_details = _generate_draft_on_demand(req.approval_id)
         
         yield "> Generation complete.\n"
@@ -513,8 +512,84 @@ def start_review(req: StartReviewRequest):
         
         msg = f"I have pulled up the details for `{req.approval_id[:8]}`.\n\n---\n{draft_details}\n---\n\n*Would you like to **approve** this (type 'yes'), **edit** it (type feedback below), or **skip** it (type 'skip')?*"
         yield msg
+
+    def _stream_portal():
+        import json
+        import queue as Q
+        import threading
+        from career_tracker.db.database import get_database
+        from career_tracker.agents.browser_agent import run_apply_agent_sync
+        from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+        from career_tracker.db.repositories.event_repo import EventRepository
+        from datetime import datetime
         
-    return StreamingResponse(_stream(), media_type="text/plain")
+        yield "```bash\n"
+        yield "> Initializing Browser Automation for " + req.approval_id[:8] + "...\n"
+        
+        db = get_database()
+        rows = db.execute("SELECT payload FROM approval_queue WHERE id = ?", (req.approval_id,))
+        if not rows:
+            yield "> Error: Draft not found.\n```\n"
+            return
+            
+        p = json.loads(rows[0]["payload"])
+        apply_url = p.get("apply_url")
+        if not apply_url:
+            yield "> Error: No apply URL found in this entry.\n```\n"
+            return
+            
+        profile = UserProfileRepository().get_default()
+        yield f"> Launching browser for {apply_url}...\n"
+        
+        log_q = Q.Queue()
+        def _log_fn(msg):
+            log_q.put(msg)
+            
+        result_dict = {}
+        def _worker():
+            try:
+                res = run_apply_agent_sync(apply_url, profile, headless=False, log_fn=_log_fn, app_id=req.approval_id)
+                result_dict["res"] = res
+            except Exception as e:
+                result_dict["res"] = {"success": False, "error": str(e)}
+            finally:
+                log_q.put(None)
+                
+        t = threading.Thread(target=_worker, daemon=True)
+        t.start()
+        
+        while True:
+            try:
+                msg = log_q.get(timeout=0.5)
+            except Q.Empty:
+                if not t.is_alive():
+                    break
+                continue
+                
+            if msg is None:
+                break
+                
+            yield msg + "\n"
+            
+        t.join(timeout=1.0)
+        yield "```\n\n"
+        
+        res = result_dict.get("res", {})
+        if res.get("success"):
+            if "USER_LOGIN_REQUIRED" in str(res.get("final_result", "")):
+                yield "⚠️ **Login Required**\n\nPlease log into the portal, then click **Automate Application** again!"
+            else:
+                now = datetime.utcnow().isoformat()
+                db.execute_write("UPDATE approval_queue SET status='APPROVED', reviewed_at=? WHERE id=?", (now, req.approval_id))
+                EventRepository().log("portal_applied", "approval", req.approval_id, {"via": "browser_agent"})
+                yield "✅ **Application successfully submitted!**"
+        else:
+            yield f"❌ **Error:** {res.get('error')}"
+
+    if req.type == "portal":
+        return StreamingResponse(_stream_portal(), media_type="text/plain")
+    else:
+        return StreamingResponse(_stream_email(), media_type="text/plain")
 
 @app.post("/api/chat")
 def handle_chat(req: ChatRequest):
@@ -522,17 +597,49 @@ def handle_chat(req: ChatRequest):
     if not req.approval_id:
         return {"reply": "I am a career assistant. Please select an item to review from the Approvals or Inbox tab.", "clearReviewId": False}
         
-    if msg == "yes" or msg == "approve":
+    if msg in ("yes", "approve", "yes with cv", "approve with cv"):
+        attach_cv = ("with cv" in msg)
+        
+        # Check if CV was automatically suggested by the AI
+        import json
+        from career_tracker.db.database import get_database
+        db = get_database()
+        rows = db.execute("SELECT payload FROM approval_queue WHERE id = ?", (req.approval_id,))
+        if rows:
+            p = json.loads(rows[0]["payload"]) if isinstance(rows[0]["payload"], str) else rows[0]["payload"]
+            suggested = p.get("suggested_resume") or p.get("draft", {}).get("suggested_resume")
+            if suggested:
+                attach_cv = True
+                
         from career_tracker.ui.approvals_logic import _send_approval_immediately
-        res = _send_approval_immediately(req.approval_id, attach_cv=False)
+        res = _send_approval_immediately(req.approval_id, attach_cv=attach_cv)
         return {"reply": res, "clearReviewId": True}
         
     if msg == "skip":
         return {"reply": "Skipped. You can select another item.", "clearReviewId": True}
         
+    # Check action type
+    import json
+    from career_tracker.db.database import get_database
+    db = get_database()
+    rows = db.execute("SELECT action_type, payload FROM approval_queue WHERE id = ?", (req.approval_id,))
+    if rows:
+        action_type = rows[0]["action_type"]
+        p = json.loads(rows[0]["payload"]) if isinstance(rows[0]["payload"], str) else rows[0]["payload"]
+        
+        if action_type == "agent_apply":
+            import re
+            urls = re.findall(r"https?://[^\s<>\"'\]\)]+", req.message)
+            if urls:
+                url = urls[0]
+                p["apply_url"] = url
+                db.execute_write("UPDATE approval_queue SET payload=? WHERE id=?", (json.dumps(p), req.approval_id))
+                return {"reply": f"✅ I've updated the Apply URL to `{url}`.\n\nPlease click **Automate Application** again to run the browser agent!", "clearReviewId": False}
+            return {"reply": "⚠️ This is a Portal Application automation task, not an email draft.\n\nIf the Apply URL was missing, please **paste the direct Apply URL** here so I can retry. Or type 'skip' to ignore this application.", "clearReviewId": False}
+        
     from career_tracker.ui.approvals_logic import _rewrite_draft_with_feedback
     res = _rewrite_draft_with_feedback(req.approval_id, req.message)
-    return {"reply": f"Here is the updated draft based on your feedback:\n\n{res}\n\n*Type 'yes' to approve.*", "clearReviewId": False}
+    return {"reply": f"Here is the updated draft based on your feedback:\n\n{res}", "clearReviewId": False}
 
 from pydantic import BaseModel
 
