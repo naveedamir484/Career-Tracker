@@ -2,12 +2,13 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Inbox, CheckSquare, Settings } from 'lucide-react';
+import { LayoutDashboard, Inbox, CheckSquare, Settings, Database } from 'lucide-react';
 
 const NAV_ITEMS = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/inbox', label: 'Inbox', icon: Inbox },
   { href: '/approvals', label: 'Approvals', icon: CheckSquare },
+  { href: '/memory', label: 'Memory', icon: Database },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 

@@ -540,5 +540,41 @@ async def upload_profile_endpoint(file: UploadFile = File(...)):
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
 
+@app.get("/api/memory")
+def get_memory_stats():
+    from career_tracker.memory.store import get_memory_store, _ALL_COLLECTIONS
+    store = get_memory_store()
+    stats = []
+    for coll in _ALL_COLLECTIONS:
+        try:
+            count = store.count(coll)
+        except Exception:
+            count = 0
+        stats.append({
+            "name": coll,
+            "count": count
+        })
+    return {"collections": stats}
+
+@app.get("/api/memory/{collection_name}")
+def get_memory_items(collection_name: str, limit: int = 15):
+    from career_tracker.memory.store import get_memory_store
+    store = get_memory_store()
+    try:
+        coll = store._get_collection(collection_name)
+        data = coll.get(limit=limit)
+        
+        items = []
+        if data and data.get("ids"):
+            for i in range(len(data["ids"])):
+                items.append({
+                    "id": data["ids"][i],
+                    "content": data["documents"][i] if "documents" in data and data["documents"] else None,
+                    "metadata": data["metadatas"][i] if "metadatas" in data and data["metadatas"] else None
+                })
+        return {"items": items}
+    except Exception as e:
+        return {"error": str(e)}
+
 if __name__ == "__main__":
     uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=True)
