@@ -101,6 +101,8 @@ def human_approval_node(state: WorkflowState) -> dict:
     logger.info("node.human_approval.start")
 
     category = classification.get("category") if classification else None
+    
+    print("DEBUG_VARS category:", repr(category), "type_category:", type(category), "draft_reply:", draft_reply, "type_class:", type(classification))
 
     # ── Determine action type and payload ────────────────────────────────────
     receiver_email = current_email.get("receiver_email", current_email.get("recipient", "")) if current_email else ""
@@ -225,7 +227,6 @@ def human_approval_node(state: WorkflowState) -> dict:
     # send/apply action separately.
     if action.related_email_id:
         try:
-            from career_tracker.db.database import get_database
             _db = get_database()
             _db.execute_write(
                 "UPDATE emails SET status='APPROVED' WHERE id=?",
