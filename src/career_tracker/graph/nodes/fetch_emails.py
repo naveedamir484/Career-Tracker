@@ -87,6 +87,7 @@ def fetch_emails_node(state: WorkflowState) -> dict:
             "body_html": r.get("body_html"),
             "labels": labels,
             "is_read": bool(r.get("is_read")),
+            "attachments": json.loads(r["attachments_metadata"]) if r.get("attachments_metadata") else [],
         }
         new_emails.append(email_dict)
 

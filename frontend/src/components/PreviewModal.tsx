@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from 'react';
-import { X, Mail, Briefcase, User, FileText, Sparkles, ExternalLink, Clock, Camera } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { X, Mail, Briefcase, User, FileText, Sparkles, ExternalLink, Clock, Camera, Paperclip, ChevronUp, ChevronDown } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 type PreviewModalProps = {
@@ -85,8 +85,44 @@ export function PreviewModal({ isOpen, onClose, title, type, data, isLoading }: 
 /* ─── Email Preview ────────────────────────────────── */
 
 function EmailPreview({ data }: { data: any }) {
+  const hasThread = data.thread_messages && data.thread_messages.length > 0;
+
   return (
-    <>
+    <div className="space-y-6">
+      {hasThread && (
+        <div className="space-y-4">
+          <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">Previous Messages ({data.thread_messages.length})</h4>
+          {data.thread_messages.map((msg: any) => (
+            <div key={msg.id} className="bg-slate-900/40 border border-slate-800 rounded-xl p-4 opacity-70 hover:opacity-100 transition-opacity">
+              <div className="flex items-center justify-between mb-3 border-b border-slate-800/50 pb-2">
+                <div className="flex flex-col">
+                  <span className="font-semibold text-slate-300 text-sm">{msg.sender}</span>
+                  <span className="text-[10px] text-slate-500 uppercase tracking-wide">{formatDate(msg.date)}</span>
+                </div>
+              </div>
+              <div className="bg-white rounded-lg overflow-hidden border border-slate-700/30">
+                {msg.body_html ? (
+                   <iframe
+                     srcDoc={injectLightMode(msg.body_html)}
+                     className="w-full border-none rounded-lg"
+                     style={{ height: '200px' }}
+                     sandbox="allow-same-origin"
+                     title={`Email from ${msg.sender}`}
+                   />
+                ) : (
+                   <pre className="text-xs text-slate-800 whitespace-pre-wrap font-mono p-4 max-h-40 overflow-y-auto">{msg.body_text}</pre>
+                )}
+              </div>
+            </div>
+          ))}
+          <div className="flex items-center gap-4 py-4">
+            <div className="h-px bg-slate-800 flex-1"></div>
+            <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider shrink-0">Latest Message</h4>
+            <div className="h-px bg-slate-800 flex-1"></div>
+          </div>
+        </div>
+      )}
+
       {/* Meta Info */}
       <InfoCard title="Email Details" icon={<Mail size={16} className="text-sky-400" />}>
         <InfoGrid>
@@ -124,11 +160,12 @@ function EmailPreview({ data }: { data: any }) {
               </p>
             </div>
           )}
+          <MatchedSkillsDisplay matched_skills={data.matched_skills} />
         </InfoCard>
       )}
 
       {/* Email Body */}
-      <InfoCard title="Email Content" icon={<FileText size={16} className="text-emerald-400" />}>
+      <InfoCard title="Email Content" icon={<FileText size={16} className="text-emerald-400" />} defaultOpen={true}>
         {data.body_html ? (
           <div className="bg-white rounded-lg overflow-hidden mt-1">
             <iframe
@@ -147,12 +184,50 @@ function EmailPreview({ data }: { data: any }) {
           <p className="text-slate-500 italic text-sm">No body content available.</p>
         )}
       </InfoCard>
-    </>
+
+      {/* Attachment Context */}
+      {data.attachment_extracted_text && (
+        <InfoCard title="Attachment Context" icon={<Paperclip size={16} className="text-amber-400" />}>
+          <div className="bg-amber-500/5 border border-amber-500/20 rounded-lg p-4 mt-1">
+            <p className="text-[10px] text-amber-500/80 uppercase tracking-wider font-bold mb-3 flex items-center gap-2">
+              <Sparkles size={12} />
+              Extracted via Workflow
+            </p>
+            <pre className="text-sm text-amber-100/90 whitespace-pre-wrap font-mono max-h-80 overflow-y-auto leading-relaxed custom-scrollbar">
+              {data.attachment_extracted_text}
+            </pre>
+          </div>
+        </InfoCard>
+      )}
+    </div>
   );
 }
 
 
 /* ─── Approval Preview ─────────────────────────────── */
+
+export function MatchedSkillsDisplay({ matched_skills }: { matched_skills: string | string[] | null | undefined }) {
+  if (!matched_skills) return null;
+  let skills: string[] = [];
+  try {
+    skills = typeof matched_skills === 'string' ? JSON.parse(matched_skills) : matched_skills;
+  } catch (e) {
+    return null;
+  }
+  if (!Array.isArray(skills) || skills.length === 0) return null;
+  return (
+    <div className="mt-4 pt-4 border-t border-slate-700/50">
+      <p className="text-xs text-slate-500 uppercase tracking-wider font-medium mb-2">Matched Skills</p>
+      <div className="flex flex-wrap gap-1.5">
+        {skills.map((skill: string, idx: number) => (
+          <span key={idx} className="px-2 py-1 rounded-md text-[11px] font-bold bg-sky-500/10 text-sky-400 border border-sky-500/20 whitespace-nowrap">
+            {skill}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 function ApprovalPreview({ data }: { data: any }) {
   const hasDraft = data.draft && data.draft.body;
@@ -172,6 +247,9 @@ function ApprovalPreview({ data }: { data: any }) {
         <span>Status: <strong>{data.status}</strong></span>
         <span className="ml-auto text-xs font-mono opacity-60">{data.id?.substring(0, 8)}...</span>
       </div>
+
+      {/* Matched Skills */}
+      <MatchedSkillsDisplay matched_skills={data.matched_skills} />
 
       {/* Screenshot Proof */}
       {data.has_screenshot && data.screenshot_url && (
@@ -204,7 +282,7 @@ function ApprovalPreview({ data }: { data: any }) {
 
       {/* Draft Email Content */}
       {hasDraft && (
-        <InfoCard title="Draft Professional Reply" icon={<Mail size={16} className="text-indigo-400" />}>
+        <InfoCard title="Draft Professional Reply" icon={<Mail size={16} className="text-indigo-400" />} defaultOpen={true}>
           <InfoGrid>
             <InfoItem label="To" value={data.draft.to || data.email_sender || '—'} />
             <InfoItem label="Subject" value={data.draft.subject || data.email_subject || '—'} />
@@ -363,14 +441,28 @@ function ApprovalPreview({ data }: { data: any }) {
 
 /* ─── Shared Sub-Components ────────────────────────── */
 
-function InfoCard({ title, icon, children }: { title: string; icon?: React.ReactNode; children: React.ReactNode }) {
+function InfoCard({ title, icon, children, defaultOpen = false }: { title: string; icon?: React.ReactNode; children: React.ReactNode; defaultOpen?: boolean }) {
+  const [isOpen, setIsOpen] = useState(defaultOpen);
+
   return (
-    <div className="bg-slate-900/70 border border-slate-800 rounded-xl p-5">
-      <div className="flex items-center gap-2 mb-4 pb-3 border-b border-slate-800/80">
-        {icon}
-        <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">{title}</h4>
-      </div>
-      {children}
+    <div className="bg-slate-900/70 border border-slate-800 rounded-xl overflow-hidden transition-all duration-200">
+      <button 
+        onClick={() => setIsOpen(!isOpen)}
+        className="w-full flex items-center justify-between p-4 hover:bg-slate-800/50 transition-colors group focus:outline-none"
+      >
+        <div className="flex items-center gap-2">
+          {icon}
+          <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider">{title}</h4>
+        </div>
+        <div className="text-slate-500 group-hover:text-slate-300 transition-colors">
+          {isOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+        </div>
+      </button>
+      {isOpen && (
+        <div className="px-5 pb-5 animate-in fade-in slide-in-from-top-1 duration-200">
+          {children}
+        </div>
+      )}
     </div>
   );
 }

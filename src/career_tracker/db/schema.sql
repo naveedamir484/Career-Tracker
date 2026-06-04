@@ -95,7 +95,10 @@ CREATE TABLE IF NOT EXISTS emails (
     application_id              TEXT REFERENCES applications(id) ON DELETE SET NULL,
     recruiter_id                TEXT REFERENCES recruiters(id) ON DELETE SET NULL,
     processed_at                TIMESTAMP,
-    created_at                  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    created_at                  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    attachments_metadata        TEXT,               -- JSON array of attachment info
+    attachment_extracted_text   TEXT,               -- Extracted text from PDF/DOC/TXT
+    matched_skills              TEXT                -- JSON array of matched skills
 );
 
 -- ── Interviews ──────────────────────────────────────────────────────────────
@@ -153,3 +156,14 @@ CREATE INDEX IF NOT EXISTS idx_interviews_date     ON interviews(scheduled_at);
 CREATE INDEX IF NOT EXISTS idx_events_entity       ON events(entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_events_type         ON events(event_type);
 CREATE INDEX IF NOT EXISTS idx_approval_status     ON approval_queue(status);
+
+CREATE TABLE IF NOT EXISTS intel_posts (
+    id TEXT PRIMARY KEY,
+    author TEXT,
+    text_content TEXT,
+    is_job_opportunity INTEGER DEFAULT 0,
+    url TEXT,
+    created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+    raw_html TEXT,
+    matched_skills TEXT
+);

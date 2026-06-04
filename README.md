@@ -1,158 +1,117 @@
 # 🎯 Career Tracker
 
-**Local-first AI Job Application Assistant** — Phase 1: Email Intelligence & Recruitment Workflow Management
+**Local-first AI Job Application Assistant & Intelligence Dashboard**
 
-A production-ready LangGraph workflow that monitors your Gmail inbox, classifies recruitment-related emails, extracts structured data, drafts professional responses, and queues everything for your approval. **No data ever leaves your machine.**
+Career Tracker is a full-stack, AI-powered system that monitors your Gmail inbox, classifies recruitment-related emails, extracts structured data, matches your skills against market intelligence gathered directly from LinkedIn, and visualizes your networking memory as an immersive 3D Neural Graph.
+
+**No data ever leaves your machine.** Everything is processed locally with SQLite and ChromaDB.
 
 ---
 
 ## ✨ Features
 
-- **📧 Gmail Monitoring** — Fetch and process unread emails automatically
-- **🤖 AI Classification** — Categorize emails: job postings, recruiter outreach, interviews, rejections
-- **📊 Structured Extraction** — Pull company, role, salary, recruiter info from emails
-- **✍️ Smart Draft Replies** — AI-generated responses using past context via semantic memory
-- **📎 Resume Suggestions** — Recommend the best resume/cover letter for each opportunity
-- **✅ Human Approval** — No email sent without your explicit approval
-- **💾 Local Storage** — SQLite + ChromaDB, everything stays on your machine
-- **📝 Full Audit Trail** — Every action logged for complete transparency
+- **📧 Automated Inbox Management** — Monitors Gmail, extracts structured data from recruiters, and queues AI-drafted replies.
+- **✅ Approvals Kanban Board** — A drag-and-drop board to manage job applications from Pending to Interviewing.
+- **🌐 LinkedIn Intelligence Extension** — A Chrome Extension that scrapes job postings from your LinkedIn feed to track active hiring trends.
+- **📊 Skill Gap Analysis** — Automatically compares your local CV skills against the skills requested by recruiters in your inbox and LinkedIn feed.
+- **🧠 3D Memory Graph** — An interactive, WebGL-powered 3D universe that visualizes how your skills, opportunities, and recruiter connections link together.
+- **🤖 Private & Local** — SQLite (relational data) + ChromaDB (semantic memory vector store).
 
 ---
 
 ## 🏗️ Architecture
 
-```
-LangGraph Workflow ─→ MCP Tool Servers ─→ Gmail API / SQLite / ChromaDB
-                   ─→ OpenAI-Compatible LLM (local or API)
-```
+Career Tracker is divided into three main components:
 
-| Layer | Technology |
-|---|---|
-| Orchestration | LangGraph (StateGraph + Checkpointing) |
-| Tool Layer | MCP (FastMCP) — 4 tool servers |
-| LLM | OpenAI-compatible (GPT-4o, Ollama, LM Studio) |
-| Database | SQLite (WAL mode) |
-| Vector Memory | ChromaDB (PersistentClient) |
-| Models | Pydantic v2 |
-| Logging | structlog |
+1. **Python Backend (FastAPI)**: Serves the REST API, integrates with Gmail, powers the LangGraph workflow, and manages the local SQLite/Chroma databases.
+2. **Next.js Frontend (React)**: A highly-polished, dark-mode dashboard (Inbox, Approvals, Intel, and Memory Graph).
+3. **Chrome Extension**: A background scraper for LinkedIn that pipes hiring posts directly into your local database.
 
 ---
 
-## 🚀 Quick Start
+## 🚀 Quick Start (First-Time Setup)
 
 ### 1. Prerequisites
 
-- Python 3.11+
-- A Google Cloud project with Gmail API enabled
-- An OpenAI API key (or local LLM endpoint)
+- **Python 3.11+**
+- **Node.js 18+**
+- **A Google Cloud project** with Gmail API enabled (Download `credentials.json`).
+- **An OpenAI API key** (or local LLM base URL).
 
-### 2. Install
+### 2. Backend Setup
+
+Open a terminal and navigate to the project root:
 
 ```bash
-cd "Career Tracker"
+# 1. Create a virtual environment
+python -m venv .venv
+
+# 2. Activate it
+# On Windows:
+.venv\Scripts\activate
+# On Mac/Linux:
+source .venv/bin/activate
+
+# 3. Install dependencies
 pip install -e ".[dev]"
-```
+pip install fastapi uvicorn chroma-hnswlib
 
-### 3. Configure
-
-```bash
-# Copy the template
+# 4. Configure Environment
 cp .env.example .env
+# Edit .env and add your OPENAI_API_KEY. 
+# Place your downloaded `credentials.json` into the `data/` folder.
 
-# Edit .env with your settings:
-# - OPENAI_API_KEY (or OPENAI_API_BASE for local models)
-# - Place credentials.json in data/ (from Google Cloud Console)
+# 5. Start the Backend API
+uvicorn api:app --reload --port 8000
 ```
+*(The backend will now run at `http://localhost:8000`)*
 
-### 4. Initialize
+### 3. Frontend Setup
+
+Open a **new** terminal window:
 
 ```bash
-career-tracker init
+# 1. Navigate to the frontend directory
+cd frontend
+
+# 2. Install dependencies
+npm install
+
+# 3. Start the Next.js development server
+npm run dev
 ```
+*(The UI will now run at `http://localhost:3000`)*
 
-### 5. Run
+### 4. Chrome Extension Setup
 
-```bash
-# Single processing cycle
-career-tracker run
-
-# Continuous polling mode
-career-tracker watch --interval 300
-
-# View pending approvals
-career-tracker approvals
-
-# Approve a draft
-career-tracker approve <approval-id>
-
-# View applications
-career-tracker apps
-```
+1. Open Google Chrome and go to `chrome://extensions/`
+2. Enable **Developer mode** in the top right corner.
+3. Click **Load unpacked**.
+4. Select the `linkedin_intel_ext` folder located in the project root.
+5. Browse LinkedIn! The extension will automatically find posts tagged with `#hiring` or similar keywords and push them to your local Intel database.
 
 ---
 
 ## 📂 Project Structure
 
+```text
+career-tracker/
+├── api.py                     # Main FastAPI server
+├── src/career_tracker/        # Core backend logic (DB, Graph, LLMs)
+├── data/                      # Local SQLite and ChromaDB files (Ignored in Git)
+├── frontend/                  # Next.js React Dashboard
+│   ├── src/app/               # Pages (inbox, approvals, intel, memory)
+│   └── src/components/        # UI Components & Particle engine
+└── linkedin_intel_ext/        # Chrome Extension source code
 ```
-src/career_tracker/
-├── main.py                    # CLI entry point
-├── config.py                  # Pydantic-settings configuration
-├── models/                    # Pydantic data models
-├── db/                        # SQLite database + repositories
-├── memory/                    # ChromaDB semantic memory
-├── mcp_servers/               # 4 MCP tool servers
-├── graph/                     # LangGraph workflow + 12 nodes
-├── llm/                       # LLM client + prompt templates
-└── utils/                     # Logging, retry utilities
-```
-
----
-
-## 📧 Workflow
-
-```
-Fetch Emails → Classify → Extract Info → Draft Reply → Store → Human Approval → Send
-                  ↓              ↓            ↓
-              INTERVIEW     REJECTION      IGNORE
-```
-
-### Email Categories
-
-| Category | Action |
-|---|---|
-| `APPLY_JOB` | Extract job info → Draft reply → Queue for approval |
-| `REPLY_RECRUITER` | Extract recruiter info → Draft reply → Queue for approval |
-| `INTERVIEW` | Extract scheduling → Create interview record |
-| `REJECTION` | Update application status to REJECTED |
-| `IGNORE` | Mark as processed, no action |
-| `HUMAN_REVIEW` | Queue for manual review |
 
 ---
 
 ## 🔒 Privacy & Safety
 
-- **100% Local** — All data stored in `data/` directory on your machine
-- **No Auto-Send** — Every email draft requires explicit approval
-- **Audit Trail** — Full event log in the `events` table
-- **OAuth2** — Secure Gmail access via Google's official OAuth flow
-
----
-
-## 🧪 Testing
-
-```bash
-pytest tests/ -v
-```
-
----
-
-## 🗺️ Roadmap
-
-- [ ] **Phase 2**: LinkedIn Easy Apply integration
-- [ ] **Phase 3**: ATS support (Greenhouse, Lever, Workday)
-- [ ] **Phase 4**: Browser automation (Playwright)
-- [ ] **Phase 5**: Resume optimization & interview prep
-- [ ] **Phase 6**: Web UI dashboard
+- **100% Local** — All data is stored inside the `data/` directory.
+- **No Auto-Send** — The AI drafts emails, but **every email requires your explicit click to approve and send.**
+- **OAuth2** — Secure Gmail access via Google's official OAuth flow.
 
 ---
 

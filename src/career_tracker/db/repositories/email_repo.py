@@ -26,9 +26,10 @@ class EmailRepository:
             INSERT OR IGNORE INTO emails
                 (id, thread_id, subject, sender, recipient, date, body_text,
                  body_html, labels, is_read, category, classification_confidence,
-                 classification_reasoning, processed_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 classification_reasoning, processed_at, created_at, status, attachments_metadata)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """
+        attachments_json = json.dumps([a.dict() for a in email.attachments]) if email.attachments else None
         params = (
             email.message_id, email.thread_id, email.subject,
             email.sender, email.recipient, email.date.isoformat(),
@@ -39,6 +40,8 @@ class EmailRepository:
             classification.reasoning if classification else None,
             datetime.utcnow().isoformat() if classification else None,
             datetime.utcnow().isoformat(),
+            "PENDING",
+            attachments_json
         )
         self._db.execute_write(sql, params)
         logger.info("email.stored", message_id=email.message_id, subject=email.subject[:50])

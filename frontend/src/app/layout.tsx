@@ -5,6 +5,7 @@ import { Sidebar } from "@/components/Sidebar";
 import { GlobalProgress } from "@/components/GlobalProgress";
 import { Chatbot } from "@/components/Chatbot";
 import { QueryProvider } from "@/components/QueryProvider";
+import { ParticleBackground } from "@/components/ParticleBackground";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
@@ -22,6 +23,7 @@ export default function RootLayout({
     <html lang="en" className="dark">
       <body suppressHydrationWarning className={`${inter.variable} font-sans antialiased bg-[#0b1120] text-slate-200 flex h-screen overflow-hidden`}>
         <QueryProvider>
+          <ParticleBackground />
           <GlobalProgress />
           <Sidebar />
           

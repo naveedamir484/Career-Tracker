@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { LayoutDashboard, Inbox, CheckSquare, Settings, Database, Cpu } from 'lucide-react';
+import { LayoutDashboard, Inbox, CheckSquare, Settings, Database, Cpu, Radar } from 'lucide-react';
 import { useState, useEffect } from 'react';
 import axios from 'axios';
 
@@ -10,18 +10,28 @@ const NAV_ITEMS = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard },
   { href: '/inbox', label: 'Inbox', icon: Inbox },
   { href: '/approvals', label: 'Approvals', icon: CheckSquare },
+  { href: '/intel', label: 'LinkedIn Intel', icon: Radar },
   { href: '/memory', label: 'Memory', icon: Database },
   { href: '/settings', label: 'Settings', icon: Settings },
 ];
 
 export function Sidebar() {
   const pathname = usePathname();
-  const [quota, setQuota] = useState({ tokens_today: 0, cost_today: 0.0 });
+  const [quota, setQuota] = useState({ tokens_total: 0, cost_total: 0.0 });
 
   useEffect(() => {
-    axios.get('http://localhost:8000/api/quota')
-      .then(res => setQuota(res.data))
-      .catch(err => console.error("Quota fetch error", err));
+    const fetchQuota = () => {
+      axios.get('http://localhost:8000/api/quota')
+        .then(res => setQuota(res.data))
+        .catch(err => console.error("Quota fetch error", err));
+    };
+    
+    // Initial fetch
+    fetchQuota();
+    
+    // Poll every 5 seconds to keep it active and accurate
+    const interval = setInterval(fetchQuota, 5000);
+    return () => clearInterval(interval);
   }, []);
 
   return (
@@ -61,7 +71,7 @@ export function Sidebar() {
         <div className="mt-8 pt-6 border-t border-slate-800">
           <div className="flex flex-col p-4 rounded-xl bg-slate-800/30 border border-slate-800/50 hover:bg-slate-800/50 transition-colors">
             <h1 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest mb-3">
-              API Usage Today
+              Total API Usage
             </h1>
             <div className="flex items-center gap-3">
               <div className="w-8 h-8 rounded-lg bg-emerald-500/10 flex items-center justify-center border border-emerald-500/20 shrink-0">
@@ -69,10 +79,10 @@ export function Sidebar() {
               </div>
               <div className="flex flex-col">
                 <span className="text-sm font-semibold text-emerald-400">
-                  {(quota.tokens_today / 1000).toFixed(1)}k <span className="text-[10px] font-medium text-emerald-400/70">TOKENS</span>
+                  {(quota.tokens_total / 1000).toFixed(1)}k <span className="text-[10px] font-medium text-emerald-400/70">TOKENS</span>
                 </span>
                 <span className="text-xs font-medium text-slate-500 mt-0.5">
-                  Est. Cost: ${quota.cost_today.toFixed(3)}
+                  Est. Cost: ${quota.cost_total.toFixed(3)}
                 </span>
               </div>
             </div>

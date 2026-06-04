@@ -150,6 +150,84 @@ def classify_email_node(state: WorkflowState) -> dict:
                 "subject": current_email.get("subject", ""),
             },
         )
+        
+        # --- NEW: Lazy Attachment Extraction ---
+        # If the LLM has deemed this email relevant, extract its attachments now
+        relevant_categories = [
+            EmailCategory.APPLY_JOB.value, 
+            EmailCategory.REPLY_RECRUITER.value, 
+            EmailCategory.INTERVIEW.value, 
+            EmailCategory.HUMAN_REVIEW.value
+        ]
+        
+        if result.category.value in relevant_categories and current_email.get("attachments"):
+            from career_tracker.mcp_servers.gmail_server import extract_email_attachment_text
+            from career_tracker.db.database import get_database
+            
+            extracted_texts = []
+            for att in current_email["attachments"]:
+                mime = att.get("mime_type", "")
+                if mime in ["application/pdf", "text/plain", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]:
+                    logger.info("node.classify_email.extracting_attachment", attachment_id=att.get("attachment_id"))
+                    text = extract_email_attachment_text(
+                        message_id=current_email["message_id"],
+                        attachment_id=att["attachment_id"],
+                        mime_type=mime,
+                        receiver_email=current_email.get("recipient")
+                    )
+                    if text and not text.startswith("[Failed"):
+                        extracted_texts.append(f"--- Attachment: {att.get('filename')} ---\n{text}")
+            
+            if extracted_texts:
+                final_extracted_text = "\n\n".join(extracted_texts)
+                db = get_database()
+                db.execute_write(
+                    "UPDATE emails SET attachment_extracted_text = ? WHERE id = ?",
+                    (final_extracted_text, current_email["message_id"])
+                )
+                current_email["attachment_extracted_text"] = final_extracted_text
+                logger.info("node.classify_email.attachment_extracted_success", length=len(final_extracted_text))
+
+        # --- NEW: Zero-Token Skill Matching ---
+        if result.category.value in relevant_categories:
+            from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
+            import re
+            import json
+            
+            try:
+                repo = UserProfileRepository()
+                profile = repo.get_default()
+                if profile and profile.get("skills"):
+                    user_skills = profile["skills"]
+                    if isinstance(user_skills, str):
+                        user_skills = json.loads(user_skills)
+                        
+                    # Combine body and attachment text
+                    full_text = (current_email.get("subject", "") + "\n" + 
+                               current_email.get("body_text", "") + "\n" + 
+                               current_email.get("attachment_extracted_text", "")).lower()
+                               
+                    matched = []
+                    for skill in user_skills:
+                        if not skill.strip():
+                            continue
+                        # Use simple word boundary regex
+                        pattern = r'\b' + re.escape(skill.lower()) + r'\b'
+                        if re.search(pattern, full_text):
+                            matched.append(skill)
+                            
+                    if matched:
+                        from career_tracker.db.database import get_database
+                        db = get_database()
+                        db.execute_write(
+                            "UPDATE emails SET matched_skills = ? WHERE id = ?",
+                            (json.dumps(matched), current_email["message_id"])
+                        )
+                        current_email["matched_skills"] = matched
+                        logger.info("node.classify_email.skills_matched", count=len(matched))
+            except Exception as se:
+                logger.warning("node.classify_email.skill_match_error", error=str(se))
+
     except Exception as e:
         logger.error("node.classify_email.db_error", error=str(e))
 

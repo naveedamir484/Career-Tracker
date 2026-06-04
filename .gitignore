@@ -20,14 +20,8 @@ env/
 
 # Environment & Secrets
 .env
-data/credentials.json
-data/token.json
-
-# Local data (user-specific)
-data/career_tracker.db
-data/chroma/
-data/attachments/
-data/logs/
+credentials.json
+token.json
 
 # OS
 .DS_Store
@@ -41,5 +35,37 @@ htmlcov/
 # Type checking
 .mypy_cache/
 Lib/
-Scripts
-share
+Scripts/
+Include/
+
+# Data and Models
+data/
+chroma_db/
+*.db
+
+# AI Agent throwaways
+patch_*.py
+ai_agent_state.json*
+ai_agent_profile/
+api_history.txt
+command.txt
+test_resume.txt
+test_table.html
+walkthrough.md
+check_*.py
+migrate_*.py
+fix_*.py
+backfill_*.py
+setup_logins.py
+parse_dump.py
+start_chrome_debug.py
+Start-Chrome-Debug.bat
+run_loop.py
+run_app.py
+test_*.py
+
+# Node/Frontend (in root just in case)
+node_modules/
+.next/
+out/
+build/

@@ -67,7 +67,6 @@ export default function MemoryGraph() {
       
       return graph;
     },
-    refetchInterval: cacheTtlMs,
     staleTime: cacheTtlMs
   });
 
@@ -171,8 +170,32 @@ export default function MemoryGraph() {
 
       <div className="flex-1 flex w-full h-full relative bg-[#060b13]">
         
-        {/* Background Grid Pattern */}
-        <div className="absolute inset-0 opacity-[0.05] pointer-events-none z-0" style={{ backgroundImage: 'radial-gradient(#60a5fa 1px, transparent 1px)', backgroundSize: '40px 40px' }}></div>
+        {/* Animated Cyberpunk/Neural Aurora Background */}
+        <div className="absolute inset-0 overflow-hidden pointer-events-none z-0">
+          <style dangerouslySetInnerHTML={{__html: `
+            @keyframes aurora1 {
+              0% { transform: translate(0, 0) scale(1); }
+              33% { transform: translate(5%, -5%) scale(1.1); }
+              66% { transform: translate(-5%, 5%) scale(0.9); }
+              100% { transform: translate(0, 0) scale(1); }
+            }
+            @keyframes aurora2 {
+              0% { transform: translate(0, 0) scale(1); }
+              33% { transform: translate(-5%, 5%) scale(0.9); }
+              66% { transform: translate(5%, -5%) scale(1.1); }
+              100% { transform: translate(0, 0) scale(1); }
+            }
+          `}} />
+          
+          {/* Base Grid */}
+          <div className="absolute inset-0 opacity-[0.04] bg-[radial-gradient(#60a5fa_1px,transparent_1px)] [background-size:40px_40px] z-10"></div>
+          
+          {/* Glowing Neural Fog Orbs */}
+          <div className="absolute -top-[20%] -left-[10%] w-[60vw] h-[60vh] rounded-full bg-indigo-600/20 blur-[120px]" style={{ animation: 'aurora1 20s infinite ease-in-out' }}></div>
+          <div className="absolute top-[10%] -right-[10%] w-[50vw] h-[70vh] rounded-full bg-rose-600/15 blur-[120px]" style={{ animation: 'aurora2 25s infinite ease-in-out' }}></div>
+          <div className="absolute -bottom-[20%] left-[15%] w-[70vw] h-[60vh] rounded-full bg-emerald-600/10 blur-[120px]" style={{ animation: 'aurora1 22s infinite ease-in-out 3s' }}></div>
+          <div className="absolute top-[30%] left-[30%] w-[40vw] h-[40vh] rounded-full bg-sky-500/10 blur-[100px]" style={{ animation: 'aurora2 18s infinite ease-in-out 1s' }}></div>
+        </div>
         
         {/* Force Graph Container */}
         <div ref={containerRef} className="absolute inset-0 z-10">

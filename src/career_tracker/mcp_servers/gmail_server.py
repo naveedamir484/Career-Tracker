@@ -222,8 +222,9 @@ def list_unread_emails(max_results: int = 20, label: str = "INBOX") -> list[dict
 def fetch_recent_emails(
     hours: int = 24,
     max_results: int = 50,
+    since_timestamp: Optional[int] = None,
 ) -> dict:
-    """Fetch all emails from the last N hours with full counts for the funnel display.
+    """Fetch all emails from the last N hours or since a specific timestamp, with full counts for the funnel display.
     Iterates through ALL authenticated accounts in data/tokens.
     """
     accounts = get_all_authenticated_accounts()
@@ -231,7 +232,10 @@ def fetch_recent_emails(
         # Fallback to default
         accounts = ["legacy"]
 
-    query = f"newer_than:{hours}h (in:inbox OR in:spam)"
+    if since_timestamp:
+        query = f"after:{since_timestamp} (in:inbox OR in:spam)"
+    else:
+        query = f"newer_than:{hours}h (in:inbox OR in:spam)"
     
     all_parsed = []
     total_in_window = 0
@@ -454,6 +458,44 @@ def download_attachment(
     save_path.write_bytes(data)
     logger.info("gmail.attachment_downloaded", path=str(save_path), size=len(data))
     return str(save_path)
+
+
+def extract_email_attachment_text(message_id: str, attachment_id: str, mime_type: str, receiver_email: str = None) -> str:
+    """Fetch an attachment payload and attempt to extract text."""
+    try:
+        service = _get_gmail_service(receiver_email)
+        attachment = service.users().messages().attachments().get(
+            userId="me", messageId=message_id, id=attachment_id
+        ).execute()
+        
+        data = attachment.get("data")
+        if not data:
+            return ""
+            
+        file_data = base64.urlsafe_b64decode(data)
+        
+        if mime_type == "application/pdf":
+            import io
+            import pypdf
+            pdf_reader = pypdf.PdfReader(io.BytesIO(file_data))
+            text = []
+            for page in pdf_reader.pages:
+                text.append(page.extract_text() or "")
+            return "\n".join(text).strip()
+            
+        elif mime_type == "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
+            import io
+            import docx
+            doc = docx.Document(io.BytesIO(file_data))
+            return "\n".join([p.text for p in doc.paragraphs]).strip()
+            
+        elif mime_type == "text/plain":
+            return file_data.decode("utf-8", errors="replace").strip()
+            
+        return f"[Attachment type {mime_type} not supported for text extraction]"
+    except Exception as e:
+        logger.warning("attachment.extraction_failed", error=str(e), message_id=message_id)
+        return f"[Failed to extract attachment: {str(e)}]"
 
 
 if __name__ == "__main__":

@@ -69,6 +69,14 @@ def get_llm() -> ChatOpenAI:
     and can be used directly in LangGraph nodes.
     """
     settings = get_settings()
+    
+    try:
+        from langchain.globals import set_llm_cache
+        from langchain_community.cache import SQLiteCache
+        cache_path = settings.resolve_path("data/llm_cache.db")
+        set_llm_cache(SQLiteCache(database_path=str(cache_path)))
+    except ImportError:
+        logger.warning("langchain_community not installed, llm caching disabled")
 
     llm = ChatOpenAI(
         model=settings.llm_model,

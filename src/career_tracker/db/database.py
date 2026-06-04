@@ -72,6 +72,16 @@ class DatabaseManager:
                         logger.info("database.migrated_column", column=col)
                     except Exception as e:
                         logger.warning("database.migration_failed", column=col, error=str(e))
+                        
+            cursor = conn.execute("PRAGMA table_info(emails)")
+            columns = [row["name"] for row in cursor.fetchall()]
+            for col in ["attachments_metadata", "attachment_extracted_text", "matched_skills"]:
+                if col not in columns:
+                    try:
+                        conn.execute(f"ALTER TABLE emails ADD COLUMN {col} TEXT")
+                        logger.info("database.migrated_column", column=col)
+                    except Exception as e:
+                        logger.warning("database.migration_failed", column=col, error=str(e))
 
     @contextmanager
     def connection(self) -> Generator[sqlite3.Connection, None, None]:

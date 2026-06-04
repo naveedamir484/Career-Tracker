@@ -201,15 +201,29 @@ def get_emails(status: str = "ALL", limit: int = 50, page: int = 1, search: str 
         conditions.append("recipient = ?")
         params.append(account)
     
+    where_clause = ""
     if conditions:
-        where = " WHERE " + " AND ".join(conditions)
-        count_query += where
-        query += where
+        where_clause = " WHERE " + " AND ".join(conditions)
+        
+    count_query = f"SELECT COUNT(DISTINCT COALESCE(thread_id, id)) as cnt FROM emails {where_clause}"
         
     count_rows = db.execute(count_query, tuple(params))
     total = count_rows[0]["cnt"] if count_rows else 0
         
-    query += " ORDER BY date DESC LIMIT ? OFFSET ?"
+    query = f"""
+    WITH RankedEmails AS (
+        SELECT id, thread_id, date, sender, recipient, subject, status, labels, attachments_metadata, attachment_extracted_text, matched_skills,
+               ROW_NUMBER() OVER(PARTITION BY COALESCE(thread_id, id) ORDER BY date DESC) as rn,
+               COUNT(*) OVER(PARTITION BY COALESCE(thread_id, id)) as thread_count
+        FROM emails
+        {where_clause}
+    )
+    SELECT id, thread_id, date, sender, recipient, subject, status, labels, attachments_metadata, attachment_extracted_text, matched_skills, thread_count
+    FROM RankedEmails
+    WHERE rn = 1
+    ORDER BY date DESC LIMIT ? OFFSET ?
+    """
+    
     params.extend([limit, offset])
     
     rows = db.execute(query, tuple(params))
@@ -227,6 +241,15 @@ def update_email_status(email_id: str, req: UpdateEmailStatusRequest):
     if req.status not in valid_statuses:
         return JSONResponse(status_code=400, content={"error": f"Invalid status. Must be one of: {valid_statuses}"})
     db.execute("UPDATE emails SET status = ? WHERE id = ?", (req.status, email_id))
+    return {"status": "success", "new_status": req.status}
+
+class UpdateApprovalStatusRequest(BaseModel):
+    status: str
+
+@app.patch("/api/approvals/{approval_id}/status")
+def update_approval_status(approval_id: str, req: UpdateApprovalStatusRequest):
+    db = _get_db()
+    db.execute("UPDATE approval_queue SET status = ? WHERE id = ?", (req.status, approval_id))
     return {"status": "success", "new_status": req.status}
 
 @app.get("/api/approvals/sent_mail")
@@ -284,18 +307,23 @@ def get_all_approvals(status: str = "PENDING_APPROVAL", limit: int = 50, account
     import os
     db = _get_db()
     
-    query = "SELECT id, created_at, action_type, status, payload FROM approval_queue WHERE 1=1"
+    query = """
+        SELECT a.id, a.created_at, a.action_type, a.status, a.payload, e.matched_skills
+        FROM approval_queue a
+        LEFT JOIN emails e ON a.related_email_id = e.id
+        WHERE 1=1
+    """
     params = []
     
     if status != "ALL":
-        query += " AND status = ?"
+        query += " AND a.status = ?"
         params.append(status)
         
     if account and account != "ALL":
-        query += " AND json_extract(payload, '$.receiver_email') = ?"
+        query += " AND json_extract(a.payload, '$.receiver_email') = ?"
         params.append(account)
         
-    query += " ORDER BY created_at DESC LIMIT ?"
+    query += " ORDER BY a.created_at DESC LIMIT ?"
     params.append(limit)
     
     rows = db.execute(query, tuple(params))
@@ -326,27 +354,73 @@ def get_email_detail(email_id: str):
     if not rows:
         return JSONResponse(status_code=404, content={"error": "Email not found"})
     r = rows[0]
-    return {
+    result = {
         "id": r.get("id"),
+        "thread_id": r.get("thread_id"),
         "date": r.get("date"),
         "sender": r.get("sender"),
         "recipient": r.get("recipient"),
         "subject": r.get("subject"),
-        "status": r.get("status", "PRE-PROCESSED"),
+        "status": r.get("status", "PENDING"),
         "category": r.get("category"),
         "classification_confidence": r.get("classification_confidence"),
         "classification_reasoning": r.get("classification_reasoning"),
         "body_html": r.get("body_html"),
         "body_text": r.get("body_text"),
+        "attachments_metadata": r.get("attachments_metadata"),
+        "attachment_extracted_text": r.get("attachment_extracted_text"),
+        "matched_skills": r.get("matched_skills"),
+        "labels": r.get("labels")
     }
+    
+    if r.get("thread_id"):
+        thread_rows = db.execute("SELECT id, date, sender, body_html, body_text FROM emails WHERE thread_id = ? AND id != ? ORDER BY date ASC", (r.get("thread_id"), email_id))
+        result["thread_messages"] = [dict(t) for t in thread_rows]
+    else:
+        result["thread_messages"] = []
+        
+    return result
+
+@app.get("/api/emails/sync/status")
+def sync_status_endpoint():
+    from pathlib import Path
+    import json
+    
+    sync_file = Path("data/last_sync.json")
+    if sync_file.exists():
+        try:
+            data = json.loads(sync_file.read_text())
+            return {"last_synced_at": data.get("last_synced_at")}
+        except Exception:
+            pass
+    return {"last_synced_at": None}
 
 @app.post("/api/emails/sync")
 def sync_emails_endpoint(lookback_hours: int = 24):
     from career_tracker.mcp_servers.gmail_server import fetch_recent_emails
     from career_tracker.models.email import EmailMessage
     from career_tracker.services import _get_email_repo
+    from pathlib import Path
+    import json
+    import time
     
-    result = fetch_recent_emails(hours=lookback_hours, max_results=1000)
+    sync_file = Path("data/last_sync.json")
+    since_timestamp = None
+    if sync_file.exists():
+        try:
+            data = json.loads(sync_file.read_text())
+            if "last_synced_at" in data:
+                # Convert ISO string back to timestamp, or handle if it's already an int
+                pass # Wait, if I store it as an int, it's easier.
+            since_timestamp = data.get("last_synced_timestamp")
+        except Exception:
+            pass
+            
+    # Always fetch a bit earlier than exactly the last timestamp to handle drift/delay (e.g. 5 minutes)
+    if since_timestamp:
+        since_timestamp = max(0, since_timestamp - 300)
+    
+    result = fetch_recent_emails(hours=lookback_hours, max_results=1000, since_timestamp=since_timestamp)
     emails = result.get("emails", [])
     repo = _get_email_repo()
     new_count = 0
@@ -375,7 +449,23 @@ def sync_emails_endpoint(lookback_hours: int = 24):
             repo.create(msg)
             new_count += 1
             
-    return {"status": "success", "synced": new_count}
+    # Save the new sync timestamp
+    now_ts = int(time.time())
+    now_iso = datetime.utcnow().isoformat() + "Z"
+    try:
+        sync_file.parent.mkdir(parents=True, exist_ok=True)
+        sync_file.write_text(json.dumps({
+            "last_synced_at": now_iso,
+            "last_synced_timestamp": now_ts
+        }))
+    except Exception:
+        pass
+
+    return {
+        "status": "success", 
+        "synced": new_count,
+        "last_synced_at": now_iso
+    }
 
 @app.post("/api/workflow/run")
 async def run_workflow_endpoint():
@@ -493,7 +583,7 @@ def get_approval_detail(approval_id: str):
         draft = {}
     
     # Fetch job info from applications table if available
-    email_id = row.get("related_email_id")
+    email_id = row.get("related_email_id") or payload.get("email_id")
     job_info = payload.get("job_info")
     if not job_info and email_id:
         try:
@@ -525,7 +615,7 @@ def get_approval_detail(approval_id: str):
     email_body = None
     if email_id:
         try:
-            email_rows = db.execute("SELECT body_html, body_text, sender, subject, date FROM emails WHERE id = ?", (email_id,))
+            email_rows = db.execute("SELECT body_html, body_text, sender, subject, date, matched_skills FROM emails WHERE id = ?", (email_id,))
             if email_rows:
                 er = email_rows[0]
                 email_body = {
@@ -534,6 +624,7 @@ def get_approval_detail(approval_id: str):
                     "sender": er.get("sender"),
                     "subject": er.get("subject"),
                     "date": er.get("date"),
+                    "matched_skills": er.get("matched_skills"),
                 }
         except Exception:
             pass
@@ -564,6 +655,7 @@ def get_approval_detail(approval_id: str):
         "suggested_cover_letter": draft.get("suggested_cover_letter") or payload.get("suggested_cover_letter"),
         "has_screenshot": has_screenshot,
         "screenshot_url": f"/api/approvals/screenshot/{full_id}" if has_screenshot else None,
+        "matched_skills": payload.get("matched_skills") or (email_body.get("matched_skills") if email_body else None),
     }
 
 from pydantic import BaseModel
@@ -670,7 +762,12 @@ async def start_review(req: StartReviewRequest):
 def handle_chat(req: ChatRequest):
     msg = req.message.strip().lower()
     if not req.approval_id:
-        return {"reply": "I am a career assistant. Please select an item to review from the Approvals or Inbox tab.", "clearReviewId": False}
+        try:
+            from career_tracker.services import handle_general_chat
+            reply = handle_general_chat(req.message)
+            return {"reply": reply, "clearReviewId": False}
+        except Exception as e:
+            return {"reply": f"*(Error in chat agent: {e})*", "clearReviewId": False}
         
     if msg in ("yes", "approve", "yes with cv", "approve with cv"):
         attach_cv = ("with cv" in msg)
@@ -853,6 +950,41 @@ def auth_linkedin():
     
     return {"status": "started", "message": "A standard Chrome window has been opened for you to log in securely. Once you log in, simply CLOSE the window to save your session!"}
 
+@app.post("/api/settings/linkedin/open")
+def open_linkedin():
+    try:
+        import os
+        import subprocess
+        profile_path = os.path.abspath(os.path.join(os.getcwd(), "data", "ai_agent_profile"))
+        os.makedirs(profile_path, exist_ok=True)
+        
+        chrome_paths = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")
+        ]
+        exec_path = None
+        for cp in chrome_paths:
+            if os.path.exists(cp):
+                exec_path = cp
+                break
+                
+        if not exec_path:
+            return JSONResponse(status_code=500, content={"error": "Chrome not found"})
+            
+        # Launch Chrome natively, do not wait for it
+        subprocess.Popen([
+            exec_path,
+            f"--user-data-dir={profile_path}",
+            "--disable-infobars",
+            "--no-first-run",
+            "https://www.linkedin.com/feed/"
+        ])
+        
+        return {"status": "success"}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
 @app.get("/api/quota")
 def get_quota():
     from career_tracker.services import _get_db
@@ -860,26 +992,29 @@ def get_quota():
     from datetime import datetime
     
     db = _get_db()
-    today = datetime.utcnow().strftime("%Y-%m-%d")
-    
-    rows = db.execute(
-        "SELECT data FROM events WHERE event_type = 'llm_api_usage' AND created_at LIKE ?",
-        (f"{today}%",)
-    )
     
     total_tokens = 0
     total_cost = 0.0
-    for row in rows:
-        try:
-            data = json.loads(row["data"]) if isinstance(row["data"], str) else row["data"]
-            total_tokens += data.get("total_tokens", 0)
-            total_cost += data.get("cost", 0.0)
-        except Exception:
-            pass
+
+    try:
+        # Calculate lifetime usage (permanent retention)
+        rows = db.execute(
+            "SELECT data FROM events WHERE event_type = 'llm_api_usage'"
+        )
+        
+        for row in rows:
+            try:
+                data = json.loads(row["data"]) if isinstance(row["data"], str) else row["data"]
+                total_tokens += data.get("total_tokens", 0)
+                total_cost += data.get("cost", 0.0)
+            except Exception:
+                pass
+    except Exception as e:
+        print(f"Error fetching quota: {e}")
             
     return {
-        "tokens_today": total_tokens,
-        "cost_today": total_cost
+        "tokens_total": total_tokens,
+        "cost_total": total_cost
     }
 
 @app.get("/api/settings")
@@ -1038,5 +1173,150 @@ def add_memory_item(collection_name: str, req: PreferenceRequest):
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
 
+# --- LinkedIn Intel Endpoints ---
+
+INTEL_AUTOSCROLL = False
+
+@app.post("/api/intel/start")
+def start_intel_session():
+    try:
+        import os
+        import subprocess
+        profile_path = os.path.abspath(os.path.join(os.getcwd(), "data", "ai_agent_profile"))
+        os.makedirs(profile_path, exist_ok=True)
+        ext_path = os.path.abspath(os.path.join(os.getcwd(), "linkedin_intel_ext"))
+        
+        chrome_paths = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")
+        ]
+        exec_path = None
+        for cp in chrome_paths:
+            if os.path.exists(cp):
+                exec_path = cp
+                break
+                
+        if not exec_path:
+            return JSONResponse(status_code=500, content={"error": "Chrome not found"})
+            
+        # Ensure any lingering Chrome processes are killed so the extension reloads fresh
+        subprocess.run(["taskkill", "/F", "/IM", "chrome.exe", "/T"], capture_output=True)
+        import time
+        time.sleep(1) # Give it a second to clean up
+            
+        # Build exact command line string to bypass subprocess list quoting issues on Windows
+        cmd = f'"{exec_path}" --user-data-dir="{profile_path}" --load-extension="{ext_path}" --disable-infobars --disable-web-security --disable-site-isolation-trials --no-first-run "https://www.linkedin.com/feed/"'
+        subprocess.Popen(cmd, shell=True)
+        
+        return {"status": "success"}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+class IntelPostRequest(BaseModel):
+    id: str
+    author: str
+    text_content: str
+    is_job_opportunity: int
+    url: str
+    matched_skills: list[str] = []
+
+@app.post("/api/intel/dump")
+async def receive_dump(req: Request):
+    body = await req.body()
+    with open("linkedin_dump.html", "wb") as f:
+        f.write(body)
+    return {"status": "success"}
+
+@app.post("/api/intel/posts")
+def save_intel_post(req: IntelPostRequest):
+    from career_tracker.services import _get_db
+    import json
+    db = _get_db()
+    try:
+        skills_json = json.dumps(req.matched_skills) if req.matched_skills else None
+        db.execute_write(
+            "INSERT OR IGNORE INTO intel_posts (id, author, text_content, is_job_opportunity, url, matched_skills) VALUES (?, ?, ?, ?, ?, ?)",
+            (req.id, req.author, req.text_content, req.is_job_opportunity, req.url, skills_json)
+        )
+        return {"status": "success"}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+@app.get("/api/intel/posts")
+def get_intel_posts(limit: int = 100):
+    from career_tracker.services import _get_db
+    db = _get_db()
+    try:
+        rows = db.execute("SELECT * FROM intel_posts ORDER BY created_at DESC LIMIT ?", (limit,))
+        return {"posts": rows}
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": str(e)})
+
+@app.post("/api/intel/autoscroll/toggle")
+def toggle_intel_autoscroll():
+    global INTEL_AUTOSCROLL
+    INTEL_AUTOSCROLL = not INTEL_AUTOSCROLL
+    return {"status": "active" if INTEL_AUTOSCROLL else "inactive"}
+
+@app.get("/api/intel/autoscroll/status")
+def get_intel_autoscroll_status():
+    return {"status": "active" if INTEL_AUTOSCROLL else "inactive"}
+
 if __name__ == "__main__":
     uvicorn.run("api:app", host="0.0.0.0", port=8000, reload=True)
+
+
+@app.get("/api/intel/skill-gap")
+def get_skill_gap():
+    from career_tracker.services import _get_db
+    import json
+    from collections import Counter
+    
+    db = _get_db()
+    
+    # Get user skills
+    user_rows = db.execute("SELECT skills FROM user_profiles LIMIT 1")
+    user_skills = []
+    if user_rows and user_rows[0].get("skills"):
+        try:
+            user_skills = json.loads(user_rows[0]["skills"])
+            user_skills = [s.lower().strip() for s in user_skills]
+        except:
+            pass
+            
+    # Get all matched skills from intel_posts
+    intel_rows = db.execute("SELECT matched_skills FROM intel_posts WHERE matched_skills IS NOT NULL")
+    
+    all_demanded = []
+    for r in intel_rows:
+        try:
+            skills = json.loads(r["matched_skills"])
+            for s in skills:
+                all_demanded.append(s.strip())
+        except:
+            pass
+            
+    # Also fetch from emails if they have matched_skills (optional, let's include it)
+    email_rows = db.execute("SELECT matched_skills FROM emails WHERE matched_skills IS NOT NULL AND matched_skills != '[]'")
+    for r in email_rows:
+        try:
+            skills = json.loads(r["matched_skills"])
+            for s in skills:
+                all_demanded.append(s.strip())
+        except:
+            pass
+            
+    counter = Counter(all_demanded)
+    top_skills = counter.most_common(15)
+    
+    results = []
+    for skill, count in top_skills:
+        has_skill = skill.lower() in user_skills
+        results.append({
+            "skill": skill,
+            "demand": count,
+            "has_skill": has_skill
+        })
+        
+    return {"skill_gap": results}

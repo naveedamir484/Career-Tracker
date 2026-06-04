@@ -114,7 +114,7 @@ export function Chatbot() {
 
       <button 
         onClick={() => setChatOpen(!isChatOpen)}
-        className="fixed top-6 right-8 w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-600 hover:from-indigo-400 hover:to-purple-500 rounded-full flex items-center justify-center text-white shadow-xl shadow-indigo-500/20 z-[49999] transition-transform hover:scale-110 active:scale-95"
+        className="fixed top-[-10px] right-8 w-12 h-12 bg-gradient-to-br from-indigo-500 to-purple-600 hover:from-indigo-400 hover:to-purple-500 rounded-full flex items-center justify-center text-white shadow-xl shadow-indigo-500/20 z-[49999] transition-transform hover:scale-110 active:scale-95 mt-[15px]"
       >
         <Bot size={24} />
       </button>

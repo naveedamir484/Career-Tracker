@@ -1,10 +1,10 @@
 "use client";
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import axios from 'axios';
 import { useState, useCallback } from 'react';
 import { useStore } from '@/store';
-import { Send, Globe, X, Filter, Camera, Mail } from 'lucide-react';
+import { Send, Globe, X, Filter, Camera, Mail, ExternalLink } from 'lucide-react';
 import { PreviewModal } from '@/components/PreviewModal';
 
 const getStatusBadge = (status: string) => {
@@ -20,10 +20,84 @@ const getStatusBadge = (status: string) => {
   return <span className="text-xs font-medium px-2.5 py-1 bg-slate-500/10 text-slate-400 rounded-full border border-slate-500/20">{status}</span>;
 };
 
+function StatusDropdown({ approvalId, currentStatus, onStatusChange }: { approvalId: string; currentStatus: string; onStatusChange: (id: string, status: string) => void }) {
+  const [loading, setLoading] = useState(false);
+
+  const handleChange = async (e: React.ChangeEvent<HTMLSelectElement>) => {
+    e.stopPropagation();
+    const newStatus = e.target.value;
+    setLoading(true);
+    try {
+      await axios.patch(`http://localhost:8000/api/approvals/${approvalId}/status`, { status: newStatus });
+      onStatusChange(approvalId, newStatus);
+    } catch (err) {
+      console.error('Failed to update status', err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  let colorClass = "bg-slate-500/10 text-slate-400 border-slate-500/20";
+  if (currentStatus === 'PENDING_APPROVAL') {
+    colorClass = "bg-amber-500/10 text-amber-400 border-amber-500/20";
+  } else if (currentStatus === 'APPROVED' || currentStatus === 'APPLIED') {
+    colorClass = "bg-emerald-500/10 text-emerald-400 border-emerald-500/20";
+  } else if (currentStatus === 'REJECTED') {
+    colorClass = "bg-rose-500/10 text-rose-400 border-rose-500/20";
+  }
+
+  return (
+    <div className="relative inline-block" onClick={(e) => e.stopPropagation()}>
+      <select
+        value={currentStatus}
+        onChange={handleChange}
+        disabled={loading}
+        className={`appearance-none text-xs font-medium px-2.5 py-1 pr-6 rounded-full border transition-colors outline-none cursor-pointer ${colorClass} ${loading ? 'opacity-50' : ''}`}
+      >
+        <option value="PENDING_APPROVAL" className="bg-slate-900 text-slate-200 text-xs">Pending</option>
+        <option value="APPLIED" className="bg-slate-900 text-slate-200 text-xs">Applied</option>
+        <option value="INTERVIEWING" className="bg-slate-900 text-slate-200 text-xs">Interviewing</option>
+        <option value="REJECTED" className="bg-slate-900 text-slate-200 text-xs">Rejected</option>
+      </select>
+      <div className="pointer-events-none absolute inset-y-0 right-0 flex items-center px-1.5 text-current opacity-70">
+        <svg className="fill-current h-3 w-3" viewBox="0 0 20 20">
+          <path d="M5.293 7.293a1 1 0 011.414 0L10 10.586l3.293-3.293a1 1 0 111.414 1.414l-4 4a1 1 0 01-1.414 0l-4-4a1 1 0 010-1.414z" />
+        </svg>
+      </div>
+    </div>
+  );
+}
+
+function MatchedSkills({ matched_skills }: { matched_skills: string | string[] | null | undefined }) {
+  if (!matched_skills) return null;
+  let skills: string[] = [];
+  try {
+    skills = typeof matched_skills === 'string' ? JSON.parse(matched_skills) : matched_skills;
+  } catch (e) {
+    return null;
+  }
+  if (!Array.isArray(skills) || skills.length === 0) return null;
+  return (
+    <div className="flex flex-wrap gap-1 mt-2 mb-2">
+      {skills.slice(0, 3).map((skill: string, idx: number) => (
+        <span key={idx} className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-sky-500/10 text-sky-400 border border-sky-500/20 whitespace-nowrap">
+          {skill}
+        </span>
+      ))}
+      {skills.length > 3 && (
+        <span title={skills.slice(3).join(', ')} className="cursor-help px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700">
+          +{skills.length - 3}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function Approvals() {
   const setProgress = useStore(state => state.setProgress);
   const setChatOpen = useStore(state => state.setChatOpen);
   const addChatMessage = useStore(state => state.addChatMessage);
+  const queryClient = useQueryClient();
 
   // Preview modal state
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -44,7 +118,15 @@ export default function Approvals() {
 
   // Filter state
   const [statusFilter, setStatusFilter] = useState('PENDING_APPROVAL');
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
   const [accountFilter, setAccountFilter] = useState('ALL');
+
+  const handleStatusChange = useCallback((id: string, newStatus: string) => {
+    queryClient.setQueryData(['approvals', 'all', statusFilter, accountFilter], (old: any) => {
+      if (!old) return old;
+      return old.map((a: any) => a.id === id ? { ...a, status: newStatus } : a);
+    });
+  }, [queryClient, statusFilter, accountFilter]);
 
   const { data: gmailAccountsData } = useQuery({
     queryKey: ['settings', 'gmailAccounts'],
@@ -155,6 +237,20 @@ export default function Approvals() {
         </div>
         
         <div className="flex items-center gap-4">
+          <div className="flex bg-slate-900 border border-slate-700 rounded-lg p-1">
+            <button 
+              onClick={() => setViewMode('list')}
+              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${viewMode === 'list' ? 'bg-slate-700 text-slate-200' : 'text-slate-500 hover:text-slate-300'}`}
+            >
+              List
+            </button>
+            <button 
+              onClick={() => { setViewMode('kanban'); setStatusFilter('ALL'); }}
+              className={`px-3 py-1 rounded text-xs font-medium transition-colors ${viewMode === 'kanban' ? 'bg-slate-700 text-slate-200' : 'text-slate-500 hover:text-slate-300'}`}
+            >
+              Kanban
+            </button>
+          </div>
           <div className="relative">
             <Mail size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <select 
@@ -178,14 +274,80 @@ export default function Approvals() {
             >
               <option value="ALL">All Status</option>
               <option value="PENDING_APPROVAL">Pending</option>
-              <option value="APPROVED">Applied / Approved</option>
+              <option value="APPLIED">Applied</option>
               <option value="REJECTED">Rejected</option>
             </select>
           </div>
         </div>
       </div>
 
-      <div className="space-y-10">
+      
+      {viewMode === 'kanban' ? (
+        <div className="flex gap-4 overflow-x-auto pb-8 snap-x" style={{ minHeight: '600px' }}>
+          {['PENDING_APPROVAL', 'APPLIED', 'INTERVIEWING', 'REJECTED'].map((colStatus) => {
+            let colName = "Pending";
+            let borderColor = "border-amber-500/20";
+            let headerColor = "text-amber-400";
+            if (colStatus === 'APPLIED') { colName = "Applied"; borderColor = "border-sky-500/20"; headerColor = "text-sky-400"; }
+            if (colStatus === 'INTERVIEWING') { colName = "Interviewing"; borderColor = "border-emerald-500/20"; headerColor = "text-emerald-400"; }
+            if (colStatus === 'REJECTED') { colName = "Rejected / Offer"; borderColor = "border-rose-500/20"; headerColor = "text-rose-400"; }
+            
+            const colItems = (allApprovals || []).filter((a: any) => {
+              if (colStatus === 'INTERVIEWING') return a.status === 'INTERVIEWING' || a.status === 'SCHEDULED';
+              return a.status === colStatus;
+            });
+
+            return (
+              <div 
+                key={colStatus}
+                className={`flex-shrink-0 w-80 bg-slate-900/50 border ${borderColor} rounded-xl flex flex-col snap-center`}
+                onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const itemId = e.dataTransfer.getData('text/plain');
+                  if (itemId) handleStatusChange(itemId, colStatus);
+                  
+                  // Also hit backend
+                  axios.patch(`http://localhost:8000/api/approvals/${itemId}/status`, { status: colStatus }).catch(err => console.error(err));
+                }}
+              >
+                <div className={`px-4 py-3 border-b ${borderColor} flex items-center justify-between`}>
+                  <h3 className={`font-bold text-sm ${headerColor}`}>{colName}</h3>
+                  <span className="text-xs bg-slate-800 text-slate-300 px-2 py-0.5 rounded-full">{colItems.length}</span>
+                </div>
+                
+                <div className="flex-1 p-3 flex flex-col gap-3 overflow-y-auto custom-scrollbar">
+                  {colItems.map((row: any) => {
+                    const payload = JSON.parse(row.payload);
+                    return (
+                      <div 
+                        key={row.id}
+                        draggable
+                        onDragStart={(e) => e.dataTransfer.setData('text/plain', row.id)}
+                        className="bg-slate-800 border border-slate-700 hover:border-slate-500 rounded-lg p-4 cursor-grab active:cursor-grabbing transition-colors"
+                        onClick={() => handlePreview(row.id, payload.job_title || payload.email_subject || 'Detail')}
+                      >
+                        <div className="flex justify-between items-start mb-2">
+                          <span className="text-[10px] font-mono text-slate-500">{row.id.substring(0,6)}</span>
+                          <span className="text-[10px] bg-slate-900 px-1.5 py-0.5 rounded text-slate-400 uppercase tracking-wider">{row.action_type.split('_')[0]}</span>
+                        </div>
+                        <h4 className="font-semibold text-slate-200 text-sm mb-1">{payload.job_title || payload.email_subject || 'Approval'}</h4>
+                        <p className="text-xs text-slate-400 truncate">{payload.company_name || payload.email_sender || 'Unknown'}</p>
+                      </div>
+                    )
+                  })}
+                  {colItems.length === 0 && (
+                    <div className="text-center py-8 text-xs text-slate-600 border border-dashed border-slate-700/50 rounded-lg">
+                      Drop items here
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+<div className="space-y-10">
         {/* Email Drafts Section */}
         <section>
           <div className="flex items-center gap-2 mb-4">
@@ -218,7 +380,7 @@ export default function Approvals() {
                   onClick={() => handlePreview(row.id, payload.draft?.subject || 'Email Draft')}
                 >
                   <div className="flex justify-between items-start mb-3">
-                    {getStatusBadge(row.status)}
+                    <StatusDropdown approvalId={row.id} currentStatus={row.status} onStatusChange={handleStatusChange} />
                     <span className="text-xs text-slate-500 font-mono">
                       {row.id.substring(0, 8)}
                     </span>
@@ -290,8 +452,20 @@ export default function Approvals() {
                   onClick={() => handlePreview(row.id, payload.job_title || payload.email_subject || 'Application')}
                 >
                   <div className="flex justify-between items-start mb-3">
-                    {getStatusBadge(row.status)}
+                    <StatusDropdown approvalId={row.id} currentStatus={row.status} onStatusChange={handleStatusChange} />
                     <div className="flex items-center gap-2">
+                      {(payload.apply_url || payload.job_info?.url) && (
+                        <a
+                          href={payload.apply_url || payload.job_info?.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="p-1.5 rounded-lg bg-sky-500/10 text-sky-400 border border-sky-500/20 hover:bg-sky-500/20 transition-colors"
+                          title="Open Job Posting"
+                        >
+                          <ExternalLink size={14} />
+                        </a>
+                      )}
                       {row.has_screenshot && (
                         <button
                           onClick={(e) => {
@@ -329,6 +503,7 @@ export default function Approvals() {
                       </div>
                     )}
                   </div>
+                  <MatchedSkills matched_skills={row.matched_skills} />
                   
                   {row.status === 'PENDING_APPROVAL' ? (
                     <div className="flex gap-2 mt-auto pt-4 border-t border-slate-800/50 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -389,7 +564,7 @@ export default function Approvals() {
                   onClick={() => handlePreview(row.id, payload.email_subject || 'Interview')}
                 >
                   <div className="flex justify-between items-start mb-3">
-                    {getStatusBadge(row.status)}
+                    <StatusDropdown approvalId={row.id} currentStatus={row.status} onStatusChange={handleStatusChange} />
                     <span className="text-xs text-slate-500 font-mono">
                       {row.id.substring(0, 8)}
                     </span>
@@ -405,24 +580,9 @@ export default function Approvals() {
                       </span>
                     )}
                   </div>
+                  <MatchedSkills matched_skills={row.matched_skills} />
                   
-                  <div className="flex gap-2 mt-auto pt-4 border-t border-slate-800/50 opacity-0 group-hover:opacity-100 transition-opacity">
-                    {row.status === 'PENDING_APPROVAL' ? (
-                      <button 
-                        onClick={async (e) => { 
-                          e.stopPropagation();
-                          try {
-                            await axios.post('http://localhost:8000/api/chat/start_review', { approval_id: row.id, type: 'email' });
-                          } catch(err) {}
-                        }}
-                        className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold py-1.5 rounded-lg text-sm transition-colors border border-slate-700"
-                      >
-                        Acknowledge
-                      </button>
-                    ) : (
-                      <div className="flex-1 text-center py-1.5 text-xs text-slate-500 italic">No actions available</div>
-                    )}
-                  </div>
+
                 </div>
               )
             })}
@@ -435,6 +595,8 @@ export default function Approvals() {
         </section>
 
       </div>
+
+      )}
 
       {/* Preview Modal */}
       <PreviewModal

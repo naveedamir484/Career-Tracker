@@ -65,6 +65,16 @@ export default function Settings() {
     }
   });
 
+  const openLinkedinMutation = useMutation({
+    mutationFn: async () => {
+      const res = await axios.post('http://localhost:8000/api/settings/linkedin/open');
+      return res.data;
+    },
+    onError: (err: any) => {
+      alert(err.response?.data?.error || 'Failed to open LinkedIn');
+    }
+  });
+
   // Settings State
   const [settings, setSettings] = useState({ api_key: '', api_base: '', model: '', poll_interval: '', cache_ttl: '' });
   const { data: settingsData, isLoading: settingsLoading } = useQuery({
@@ -151,6 +161,11 @@ export default function Settings() {
 
   useEffect(() => {
     if (profileRawData) {
+      let parsedSkills = '';
+      let parsedRoles = '';
+      try { parsedSkills = Array.isArray(JSON.parse(profileRawData.skills)) ? JSON.parse(profileRawData.skills).join(', ') : profileRawData.skills || ''; } catch { parsedSkills = profileRawData.skills || ''; }
+      try { parsedRoles = Array.isArray(JSON.parse(profileRawData.target_roles)) ? JSON.parse(profileRawData.target_roles).join(', ') : profileRawData.target_roles || ''; } catch { parsedRoles = profileRawData.target_roles || ''; }
+
       setProfile({
         name: profileRawData.name || '',
         email: profileRawData.email || '',
@@ -158,8 +173,8 @@ export default function Settings() {
         linkedin_url: profileRawData.linkedin_url || '',
         github_url: profileRawData.github_url || '',
         portfolio_url: profileRawData.portfolio_url || '',
-        skills: profileRawData.skills_str || '',
-        target_roles: profileRawData.target_roles_str || '',
+        skills: parsedSkills,
+        target_roles: parsedRoles,
       });
     }
   }, [profileRawData]);
@@ -326,11 +341,21 @@ export default function Settings() {
             ) : (
               <div className="space-y-3">
                 {linkedinStatusData?.status === "connected" ? (
-                  <div className="flex items-center gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3">
-                    <CheckCircle2 size={16} className="text-emerald-500" />
-                    <span className="text-sm text-slate-200 font-medium">
-                      Connected <span className="text-slate-500 text-xs ml-2">(Last verified: {new Date(linkedinStatusData.last_connected).toLocaleDateString()})</span>
-                    </span>
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3">
+                      <CheckCircle2 size={16} className="text-emerald-500" />
+                      <span className="text-sm text-slate-200 font-medium">
+                        Connected <span className="text-slate-500 text-xs ml-2">(Last verified: {new Date(linkedinStatusData.last_connected).toLocaleDateString()})</span>
+                      </span>
+                    </div>
+                    <button 
+                      onClick={() => openLinkedinMutation.mutate()}
+                      disabled={openLinkedinMutation.isPending}
+                      className="w-full bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 px-4 py-2.5 rounded-lg text-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                    >
+                      {openLinkedinMutation.isPending ? <Loader2 size={16} className="animate-spin" /> : <LinkIcon size={16} />}
+                      Open LinkedIn
+                    </button>
                   </div>
                 ) : (
                   <div className="flex items-center gap-3 bg-slate-900 border border-slate-800 rounded-lg px-4 py-3">
@@ -574,6 +599,24 @@ export default function Settings() {
                               {exp.description && <p className="text-xs text-slate-400 line-clamp-2">{exp.description}</p>}
                             </div>
                           ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Skills */}
+                    {profileRawData?.skills && (
+                      <div>
+                        <h5 className="text-sm font-medium text-slate-300 uppercase tracking-wider mb-3">Skills</h5>
+                        <div className="bg-slate-900/50 border border-slate-800 rounded-lg p-4">
+                          <div className="flex flex-wrap gap-2">
+                            {(Array.isArray(profileRawData.skills) ? profileRawData.skills : 
+                              (typeof profileRawData.skills === 'string' && profileRawData.skills.startsWith('[') ? JSON.parse(profileRawData.skills) : [])
+                            ).map((skill: string, idx: number) => (
+                              <span key={idx} className="px-2.5 py-1 rounded-md text-[11px] font-bold bg-sky-500/10 text-sky-400 border border-sky-500/20">
+                                {skill}
+                              </span>
+                            ))}
+                          </div>
                         </div>
                       </div>
                     )}
