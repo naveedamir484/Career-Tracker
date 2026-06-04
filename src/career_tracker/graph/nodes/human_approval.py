@@ -159,6 +159,17 @@ def human_approval_node(state: WorkflowState) -> dict:
             "receiver_email": receiver_email,
         }
 
+    elif classification and category == "INTERVIEW":
+        action_type = "interview"
+        payload = {
+            "email_subject": current_email.get("subject", "") if current_email else "",
+            "email_sender": current_email.get("sender", "") if current_email else "",
+            "email_body_preview": (current_email.get("body_text", "")[:500] if current_email else ""),
+            "classification": classification,
+            "interview_info": state.get("interview_info"),
+            "receiver_email": receiver_email,
+        }
+
     else:
         action_type = "review_action"
         payload = {

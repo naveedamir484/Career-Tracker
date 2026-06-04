@@ -54,21 +54,17 @@ export default function Approvals() {
     }
   });
 
-  const { data: sentMails, isLoading: mailLoading } = useQuery({
-    queryKey: ['approvals', 'sent_mail', statusFilter, accountFilter],
+  const { data: allApprovals, isLoading: approvalsLoading } = useQuery({
+    queryKey: ['approvals', 'all', statusFilter, accountFilter],
     queryFn: async () => {
-      const res = await axios.get(`http://localhost:8000/api/approvals/sent_mail?status=${statusFilter}&account=${accountFilter}`);
+      const res = await axios.get(`http://localhost:8000/api/approvals/all?status=${statusFilter}&account=${accountFilter}`);
       return res.data.approvals;
     }
   });
 
-  const { data: agentApplies, isLoading: agentLoading } = useQuery({
-    queryKey: ['approvals', 'agent_apply', statusFilter, accountFilter],
-    queryFn: async () => {
-      const res = await axios.get(`http://localhost:8000/api/approvals/agent_apply?status=${statusFilter}&account=${accountFilter}`);
-      return res.data.approvals;
-    }
-  });
+  const sentMails = allApprovals?.filter((a: any) => a.action_type === 'sent_mail' || a.action_type === 'send_email');
+  const agentApplies = allApprovals?.filter((a: any) => a.action_type === 'agent_apply');
+  const interviews = allApprovals?.filter((a: any) => a.action_type === 'interview');
 
   const handlePreview = useCallback(async (id: string, title: string) => {
     setPreviewOpen(true);
@@ -109,28 +105,22 @@ export default function Approvals() {
       if (contentType && contentType.includes("application/json")) {
         const data = await res.json();
         if (data.poll) {
-          let offset = 0;
-          let isDone = false;
-          while (!isDone) {
-            await new Promise(r => setTimeout(r, 1000));
-            try {
-              const pollRes = await fetch(`http://localhost:8000/api/chat/logs/${id}?offset=${offset}`);
-              const pollData = await pollRes.json();
-              if (pollData.logs && pollData.logs.length > 0) {
-                const newLogs = pollData.logs.filter((l: string) => l !== "__DONE__").join("");
-                if (newLogs) {
-                  useStore.getState().updateLastMessage(prev => prev + newLogs);
-                }
-                offset += pollData.logs.length;
-              }
-              if (pollData.done) {
-                isDone = true;
-              }
-            } catch (err) {
-               console.error(err);
-               break;
+          const ws = new WebSocket(`ws://localhost:8000/ws/logs/${id}`);
+          
+          ws.onmessage = (event) => {
+            const text = event.data;
+            if (text === '__DONE__') {
+              ws.close();
+            } else {
+              useStore.getState().updateLastMessage(prev => prev + text);
             }
-          }
+          };
+          
+          ws.onerror = (error) => {
+            console.error("WebSocket error:", error);
+            useStore.getState().updateLastMessage(prev => prev + "\n\n*(WebSocket disconnected. Connection lost.)*");
+          };
+          
           return;
         }
       }
@@ -160,7 +150,7 @@ export default function Approvals() {
             Action Center
           </h2>
           <p className="text-sm text-slate-400 mt-1">
-            Total Pending Approvals: <span className="text-slate-200 font-medium">{(sentMails?.length || 0) + (agentApplies?.length || 0)}</span>
+            Total Pending Approvals: <span className="text-slate-200 font-medium">{allApprovals?.length || 0}</span>
           </p>
         </div>
         
@@ -196,7 +186,7 @@ export default function Approvals() {
       </div>
 
       <div className="space-y-10">
-        {/* Email Drafts */}
+        {/* Email Drafts Section */}
         <section>
           <div className="flex items-center gap-2 mb-4">
             <div className="p-2 bg-indigo-500/10 rounded-lg">
@@ -211,7 +201,7 @@ export default function Approvals() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {mailLoading ? (
+            {approvalsLoading ? (
               [1, 2, 3].map(i => (
                 <div key={i} className="bg-slate-900 border border-slate-800 rounded-xl p-5 h-40 animate-pulse">
                   <div className="h-4 bg-slate-800 rounded w-3/4 mb-4"></div>
@@ -268,7 +258,7 @@ export default function Approvals() {
           </div>
         </section>
 
-        {/* Portal Applications */}
+        {/* Portal Applications Section */}
         <section>
           <div className="flex items-center gap-2 mb-4">
             <div className="p-2 bg-sky-500/10 rounded-lg">
@@ -283,7 +273,7 @@ export default function Approvals() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {agentLoading ? (
+            {approvalsLoading ? (
                [1, 2].map(i => (
                 <div key={i} className="bg-slate-900 border border-slate-800 rounded-xl p-5 h-40 animate-pulse">
                   <div className="h-4 bg-slate-800 rounded w-2/3 mb-4"></div>
@@ -366,6 +356,7 @@ export default function Approvals() {
             )}
           </div>
         </section>
+
       </div>
 
       {/* Preview Modal */}

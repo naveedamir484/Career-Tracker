@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 const PAGE_SIZE = 50;
 
 const STATUS_OPTIONS = [
-  { value: 'PRE-PROCESSED', label: 'Pre-processed', style: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
+  { value: 'UNPROCESSED', label: 'Pending', style: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
   { value: 'APPROVED', label: 'Approved', style: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
   { value: 'REJECTED', label: 'Rejected', style: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
 ];
@@ -174,25 +174,31 @@ export default function Inbox() {
       const res = await axios.post('http://localhost:8000/api/workflow/run');
       const { workflow_id } = res.data;
       
-      let offset = 0;
-      while (true) {
-        const pollRes = await axios.get(`http://localhost:8000/api/chat/logs/${workflow_id}?offset=${offset}`);
-        const { logs, done } = pollRes.data;
-        
-        if (logs && logs.length > 0) {
-          const newText = logs.join("");
-          updateLastMessage(prev => prev + newText);
-          offset += logs.length;
+      const ws = new WebSocket(`ws://localhost:8000/ws/logs/${workflow_id}`);
+      
+      ws.onmessage = (event) => {
+        const text = event.data;
+        if (text === '__DONE__') {
+          ws.close();
+        } else {
+          updateLastMessage(prev => prev + text);
         }
-        
-        if (done) break;
-        await new Promise(r => setTimeout(r, 1000));
-      }
-      refetch();
+      };
+      
+      ws.onerror = (error) => {
+        console.error("WebSocket error:", error);
+        updateLastMessage(prev => prev + "\n\n*(WebSocket disconnected. Connection lost.)*");
+        setProgress(0, '');
+      };
+      
+      ws.onclose = () => {
+        refetch();
+        setProgress(0, '');
+      };
+
     } catch (err) {
       console.error(err);
       updateLastMessage(prev => prev + "\n\n*(Failed to run workflow. Please check the backend.)*");
-    } finally {
       setProgress(0, '');
     }
   };
@@ -272,12 +278,9 @@ export default function Inbox() {
               className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 appearance-none cursor-pointer"
             >
               <option value="ALL">All</option>
+              <option value="UNPROCESSED">Pending</option>
               <option value="APPROVED">Approved</option>
               <option value="REJECTED">Rejected</option>
-              <option value="PRE-PROCESSED">Pre-processed</option>
-              <option value="PROCESSED">Processed</option>
-              <option value="UNPROCESSED">Unprocessed</option>
-              <option value="IRRELEVANT">Irrelevant</option>
             </select>
           </div>
 

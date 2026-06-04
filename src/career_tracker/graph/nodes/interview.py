@@ -167,6 +167,17 @@ def interview_node(state: WorkflowState) -> dict:
             "location": result.location,
         }
 
+        # 6. Update email status to PROCESSED
+        try:
+            from career_tracker.db.database import get_database
+            _db = get_database()
+            _db.execute_write(
+                "UPDATE emails SET status='PROCESSED' WHERE id=?",
+                (current_email.get("message_id"),)
+            )
+        except Exception as _e:
+            logger.error("node.interview.email_status_error", error=str(_e))
+
         logger.info(
             "node.interview.complete",
             interview_id=interview.id,

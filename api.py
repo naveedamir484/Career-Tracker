@@ -1,8 +1,9 @@
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 import logging
+import asyncio
 
 from career_tracker.services import _get_db
 
@@ -21,6 +22,52 @@ app.add_middleware(
 )
 
 PORTAL_LOGS = {}
+
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections = {}
+
+    async def connect(self, websocket: WebSocket, workflow_id: str):
+        await websocket.accept()
+        if workflow_id not in self.active_connections:
+            self.active_connections[workflow_id] = []
+        self.active_connections[workflow_id].append(websocket)
+        
+        if workflow_id in PORTAL_LOGS:
+            for log_line in PORTAL_LOGS[workflow_id]:
+                try:
+                    await websocket.send_text(log_line)
+                except Exception:
+                    pass
+
+    def disconnect(self, websocket: WebSocket, workflow_id: str):
+        if workflow_id in self.active_connections:
+            if websocket in self.active_connections[workflow_id]:
+                self.active_connections[workflow_id].remove(websocket)
+            if not self.active_connections[workflow_id]:
+                del self.active_connections[workflow_id]
+
+    async def broadcast(self, message: str, workflow_id: str):
+        if workflow_id in self.active_connections:
+            disconnected = []
+            for connection in self.active_connections[workflow_id]:
+                try:
+                    await connection.send_text(message)
+                except Exception:
+                    disconnected.append(connection)
+            for d in disconnected:
+                self.disconnect(d, workflow_id)
+
+manager = ConnectionManager()
+
+@app.websocket("/ws/logs/{workflow_id}")
+async def websocket_logs(websocket: WebSocket, workflow_id: str):
+    await manager.connect(websocket, workflow_id)
+    try:
+        while True:
+            await websocket.receive_text()
+    except WebSocketDisconnect:
+        manager.disconnect(websocket, workflow_id)
 
 @app.get("/api/health")
 def health_check():
@@ -98,24 +145,36 @@ def get_dashboard():
     row = db.execute("SELECT COUNT(*) as c FROM applications WHERE status='APPLIED'")
     total_applied = row[0]['c'] if row else 0
 
+    # 5. Classifications (for Pie Chart)
+    classifications = db.execute("SELECT category as name, COUNT(*) as value FROM emails WHERE category IS NOT NULL GROUP BY category")
+    
+    # 6. Application Volume (for Bar Chart)
+    volume = db.execute("SELECT date(created_at) as date, COUNT(*) as applications FROM applications WHERE created_at >= date('now', '-30 days') GROUP BY date(created_at) ORDER BY date ASC")
+    
+    # 7. Conversion Metrics
+    interviews = db.execute("SELECT COUNT(*) as c FROM interviews")
+    total_interviews = interviews[0]['c'] if interviews else 0
+    conversion_rate = round((total_interviews / total_applied) * 100, 1) if total_applied > 0 else 0
+
     # Recent Activity (mocked or simplified if events table schema is unknown)
     try:
-        activity_rows = db.execute("SELECT timestamp, entity_type, entity_id, event_type FROM events ORDER BY timestamp DESC LIMIT 10")
+        activity_rows = db.execute("SELECT created_at as timestamp, entity_type, entity_id, event_type FROM events ORDER BY created_at DESC LIMIT 10")
         for r in activity_rows:
             r['event_name'] = r['event_type']
     except Exception:
-        activity_rows = [
-            {"timestamp": "2026-06-02T10:00:00Z", "entity_type": "application", "entity_id": "app_123", "event_name": "APPLIED"},
-            {"timestamp": "2026-06-02T09:30:00Z", "entity_type": "email", "entity_id": "msg_456", "event_name": "PROCESSED"}
-        ]
+        activity_rows = []
     
     return {
         "stats": {
             "total_jobs": total_jobs,
             "total_resumes": total_resumes,
             "total_emails": total_emails,
-            "total_applied": total_applied
+            "total_applied": total_applied,
+            "total_interviews": total_interviews,
+            "conversion_rate": conversion_rate
         },
+        "classifications": classifications,
+        "volume": volume,
         "activity": activity_rows
     }
 
@@ -220,6 +279,35 @@ def get_agent_apply_approvals(status: str = "PENDING_APPROVAL", limit: int = 50,
     
     return {"approvals": rows}
 
+@app.get("/api/approvals/all")
+def get_all_approvals(status: str = "PENDING_APPROVAL", limit: int = 50, account: str = "ALL"):
+    import os
+    db = _get_db()
+    
+    query = "SELECT id, created_at, action_type, status, payload FROM approval_queue WHERE 1=1"
+    params = []
+    
+    if status != "ALL":
+        query += " AND status = ?"
+        params.append(status)
+        
+    if account and account != "ALL":
+        query += " AND json_extract(payload, '$.receiver_email') = ?"
+        params.append(account)
+        
+    query += " ORDER BY created_at DESC LIMIT ?"
+    params.append(limit)
+    
+    rows = db.execute(query, tuple(params))
+    
+    # Check screenshot existence for each row
+    screenshot_dir = os.path.abspath(os.path.join(os.getcwd(), "data", "screenshots"))
+    for row in rows:
+        row["has_screenshot"] = os.path.exists(os.path.join(screenshot_dir, f"{row['id']}.png"))
+    
+    return {"approvals": rows}
+
+
 @app.get("/api/approvals/screenshot/{approval_id}")
 def get_approval_screenshot(approval_id: str):
     import os
@@ -290,12 +378,14 @@ def sync_emails_endpoint(lookback_hours: int = 24):
     return {"status": "success", "synced": new_count}
 
 @app.post("/api/workflow/run")
-def run_workflow_endpoint():
+async def run_workflow_endpoint():
     import threading
     import time
+    import asyncio
     
     workflow_id = f"wf_{int(time.time())}"
     PORTAL_LOGS[workflow_id] = ["```bash\n"]
+    loop = asyncio.get_running_loop()
     
     def _worker():
         try:
@@ -303,7 +393,9 @@ def run_workflow_endpoint():
             from datetime import datetime
             
             def _log(msg: str):
-                PORTAL_LOGS[workflow_id].append(msg + "\n")
+                line = msg + "\n"
+                PORTAL_LOGS[workflow_id].append(line)
+                asyncio.run_coroutine_threadsafe(manager.broadcast(line, workflow_id), loop)
                 
             _log(f"[{datetime.now().strftime('%H:%M:%S')}] Starting workflow...")
             _log("Building workflow graph...")
@@ -363,10 +455,10 @@ def run_workflow_endpoint():
                     
             _log(f"\n[{datetime.now().strftime('%H:%M:%S')}] Done.")
         except Exception as e:
-            PORTAL_LOGS[workflow_id].append(f"\n[ERROR] {e}\n")
+            _log(f"\n[ERROR] {e}\n")
         finally:
-            PORTAL_LOGS[workflow_id].append("```\n\n✅ **Workflow Completed!**\n")
-            PORTAL_LOGS[workflow_id].append("__DONE__")
+            _log("```\n\n✅ **Workflow Completed!**\n")
+            _log("__DONE__")
             
     t = threading.Thread(target=_worker, daemon=True)
     t.start()
@@ -494,9 +586,10 @@ def get_logs(approval_id: str, offset: int = 0):
     return {"logs": logs[offset:], "done": "__DONE__" in logs}
 
 @app.post("/api/chat/start_review")
-def start_review(req: StartReviewRequest):
+async def start_review(req: StartReviewRequest):
     from career_tracker.services import _generate_draft_on_demand
     import time
+    import asyncio
     
     if req.type == "portal":
         import json
@@ -505,11 +598,16 @@ def start_review(req: StartReviewRequest):
         from career_tracker.agents.browser_agent import run_apply_agent_sync
         from career_tracker.db.repositories.user_profile_repo import UserProfileRepository
         
-        PORTAL_LOGS[req.approval_id] = ["```bash\n> Initializing Browser Automation for " + req.approval_id[:8] + "...\n\n"]
+        PORTAL_LOGS[req.approval_id] = ["```bash\n"]
+        loop = asyncio.get_running_loop()
         
         def _log_fn(msg):
-            PORTAL_LOGS[req.approval_id].append(msg + "\n\n")
+            line = msg + "\n\n"
+            PORTAL_LOGS[req.approval_id].append(line)
+            asyncio.run_coroutine_threadsafe(manager.broadcast(line, req.approval_id), loop)
             
+        _log_fn("> Initializing Browser Automation for " + req.approval_id[:8] + "...")
+        
         def _worker():
             try:
                 db = get_database()
@@ -542,8 +640,8 @@ def start_review(req: StartReviewRequest):
             except Exception as e:
                 _log_fn(f"❌ **Error:** {str(e)}")
             finally:
-                PORTAL_LOGS[req.approval_id].append("```\n")
-                PORTAL_LOGS[req.approval_id].append("__DONE__")
+                _log_fn("```\n")
+                _log_fn("__DONE__")
                 
         threading.Thread(target=_worker, daemon=True).start()
         return JSONResponse({"status": "started", "poll": True})
