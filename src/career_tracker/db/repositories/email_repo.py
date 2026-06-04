@@ -63,9 +63,9 @@ class EmailRepository:
         )
 
     def get_unprocessed(self, limit: int = 50) -> list[dict]:
-        """Fetch emails that have not been classified yet."""
+        """Fetch emails that are in PENDING status."""
         return self._db.execute(
-            "SELECT * FROM emails WHERE category IS NULL ORDER BY date ASC LIMIT ?",
+            "SELECT * FROM emails WHERE status = 'PENDING' ORDER BY date ASC LIMIT ?",
             (limit,),
         )
 
@@ -73,7 +73,7 @@ class EmailRepository:
         self, message_id: str, classification: EmailClassification
     ) -> None:
         """Update the classification for an existing email."""
-        status = "PRE-PROCESSED"
+        status = "PENDING"
         if classification.category.value in ("IGNORE", "REJECTION"):
             status = "REJECTED"
 

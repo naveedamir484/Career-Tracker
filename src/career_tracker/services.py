@@ -19,7 +19,7 @@ def _get_db():
     from career_tracker.db.database import get_database
     db = get_database()
     try:
-        db.execute_write("ALTER TABLE emails ADD COLUMN status TEXT DEFAULT 'PRE-PROCESSED'")
+        db.execute_write("ALTER TABLE emails ADD COLUMN status TEXT DEFAULT 'PENDING'")
     except Exception:
         pass
     return db

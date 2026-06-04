@@ -357,6 +357,83 @@ export default function Approvals() {
           </div>
         </section>
 
+        {/* Interviews Section */}
+        <section>
+          <div className="flex items-center gap-2 mb-4">
+            <div className="p-2 bg-emerald-500/10 rounded-lg">
+              <Mail size={20} className="text-emerald-400" />
+            </div>
+            <h3 className="text-lg font-semibold text-slate-200">
+              {statusFilter === 'PENDING_APPROVAL' ? 'Interview Invitations Pending' : 'Interview Invitations'}
+            </h3>
+            <span className="ml-2 bg-slate-800 text-slate-300 text-xs py-0.5 px-2.5 rounded-full font-medium">
+              {interviews?.length || 0}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {approvalsLoading ? (
+               [1].map(i => (
+                <div key={i} className="bg-slate-900 border border-slate-800 rounded-xl p-5 h-40 animate-pulse">
+                  <div className="h-4 bg-slate-800 rounded w-2/3 mb-4"></div>
+                  <div className="h-3 bg-slate-800 rounded w-1/3 mb-2"></div>
+                  <div className="h-3 bg-slate-800 rounded w-4/5"></div>
+                </div>
+              ))
+            ) : interviews?.map((row: any, i: number) => {
+              const payload = JSON.parse(row.payload);
+              return (
+                <div 
+                  key={i} 
+                  className="bg-slate-900 border border-slate-800 rounded-xl p-5 hover:border-emerald-500/50 transition-all group flex flex-col cursor-pointer"
+                  onClick={() => handlePreview(row.id, payload.email_subject || 'Interview')}
+                >
+                  <div className="flex justify-between items-start mb-3">
+                    {getStatusBadge(row.status)}
+                    <span className="text-xs text-slate-500 font-mono">
+                      {row.id.substring(0, 8)}
+                    </span>
+                  </div>
+                  <h4 className="font-semibold text-slate-200 mb-1 break-words">
+                    {payload.email_subject || 'Interview Invitation'}
+                  </h4>
+                  <div className="flex-1 flex flex-col gap-1.5 mb-3">
+                    <p className="text-sm text-slate-400 break-words">From: {payload.email_sender || 'Unknown Sender'}</p>
+                    {payload.classification?.category && (
+                      <span className="text-[11px] font-medium text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded w-fit">
+                        {payload.classification.category}
+                      </span>
+                    )}
+                  </div>
+                  
+                  <div className="flex gap-2 mt-auto pt-4 border-t border-slate-800/50 opacity-0 group-hover:opacity-100 transition-opacity">
+                    {row.status === 'PENDING_APPROVAL' ? (
+                      <button 
+                        onClick={async (e) => { 
+                          e.stopPropagation();
+                          try {
+                            await axios.post('http://localhost:8000/api/chat/start_review', { approval_id: row.id, type: 'email' });
+                          } catch(err) {}
+                        }}
+                        className="flex-1 bg-slate-800 hover:bg-slate-700 text-slate-200 font-semibold py-1.5 rounded-lg text-sm transition-colors border border-slate-700"
+                      >
+                        Acknowledge
+                      </button>
+                    ) : (
+                      <div className="flex-1 text-center py-1.5 text-xs text-slate-500 italic">No actions available</div>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+            {interviews?.length === 0 && (
+              <div className="col-span-full py-12 text-center border border-dashed border-slate-800 rounded-xl text-slate-500 bg-slate-900/50">
+                No pending interview invitations.
+              </div>
+            )}
+          </div>
+        </section>
+
       </div>
 
       {/* Preview Modal */}

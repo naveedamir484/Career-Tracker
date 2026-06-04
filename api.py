@@ -223,7 +223,7 @@ class UpdateEmailStatusRequest(BaseModel):
 @app.patch("/api/emails/{email_id}/status")
 def update_email_status(email_id: str, req: UpdateEmailStatusRequest):
     db = _get_db()
-    valid_statuses = ["UNPROCESSED", "PRE-PROCESSED", "PROCESSED", "APPROVED", "REJECTED", "IRRELEVANT"]
+    valid_statuses = ["PENDING", "APPROVED", "REJECTED"]
     if req.status not in valid_statuses:
         return JSONResponse(status_code=400, content={"error": f"Invalid status. Must be one of: {valid_statuses}"})
     db.execute("UPDATE emails SET status = ? WHERE id = ?", (req.status, email_id))

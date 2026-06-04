@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 const PAGE_SIZE = 50;
 
 const STATUS_OPTIONS = [
-  { value: 'UNPROCESSED', label: 'Pending', style: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
+  { value: 'PENDING', label: 'Pending', style: 'bg-amber-500/10 text-amber-400 border-amber-500/20' },
   { value: 'APPROVED', label: 'Approved', style: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' },
   { value: 'REJECTED', label: 'Rejected', style: 'bg-rose-500/10 text-rose-400 border-rose-500/20' },
 ];
@@ -178,7 +178,7 @@ export default function Inbox() {
       
       ws.onmessage = (event) => {
         const text = event.data;
-        if (text === '__DONE__') {
+        if (text.trim() === '__DONE__') {
           ws.close();
         } else {
           updateLastMessage(prev => prev + text);
@@ -278,7 +278,7 @@ export default function Inbox() {
               className="bg-slate-900 border border-slate-700 text-sm rounded-lg pl-9 pr-4 py-2 text-slate-200 focus:outline-none focus:ring-2 focus:ring-sky-500/50 appearance-none cursor-pointer"
             >
               <option value="ALL">All</option>
-              <option value="UNPROCESSED">Pending</option>
+              <option value="PENDING">Pending</option>
               <option value="APPROVED">Approved</option>
               <option value="REJECTED">Rejected</option>
             </select>

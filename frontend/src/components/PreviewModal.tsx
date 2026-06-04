@@ -395,11 +395,9 @@ function StatusBadge({ status }: { status: string }) {
     APPROVED: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
     PROCESSED: "bg-emerald-500/10 text-emerald-400 border-emerald-500/20",
     REJECTED: "bg-rose-500/10 text-rose-400 border-rose-500/20",
-    UNPROCESSED: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-    PENDING_APPROVAL: "bg-amber-500/10 text-amber-400 border-amber-500/20",
-    IRRELEVANT: "bg-slate-500/10 text-slate-400 border-slate-500/20",
+    PENDING: "bg-amber-500/10 text-amber-400 border-amber-500/20",
   };
-  const style = config[status] || config['UNPROCESSED'];
+  const style = config[status] || config['PENDING'];
   return (
     <span className={cn("px-2.5 py-1 rounded text-xs font-semibold border", style)}>
       {status || 'UNKNOWN'}
