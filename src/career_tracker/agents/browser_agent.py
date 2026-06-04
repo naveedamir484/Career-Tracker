@@ -97,34 +97,9 @@ async def run_apply_agent_async(apply_url: str, user_profile: dict, headless: bo
     # require the user to kill their main browser. The first time it runs, they just
     # log in to LinkedIn on the new window, and it remembers forever.
     try:
-        from browser_use.browser.profile import BrowserProfile
-        profile_path = os.path.abspath(os.path.join(os.getcwd(), "data", "ai_agent_profile"))
-        os.makedirs(profile_path, exist_ok=True)
-        
-        # We must use user_data_dir instead of storage_state.
-        # storage_state only saves cookies/localStorage, while user_data_dir provides true persistence
-        # (including IndexedDB which LinkedIn requires to maintain sessions).
-        browser_profile = BrowserProfile(user_data_dir=profile_path)
-        
-        # Try to use standard Chrome instead of downloading Chromium
-        chrome_paths = [
-            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-            os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")
-        ]
-        
-        exec_path = None
-        for p in chrome_paths:
-            if os.path.exists(p):
-                exec_path = p
-                break
-                
-        browser = Browser(
-            executable_path=exec_path,
-            user_data_dir=profile_path,
-            ignore_default_args=["--extensions-on-chrome-urls", "--enable-automation"],
-            args=["--disable-infobars", "--disable-search-engine-choice-screen"]
-        )
+        # The user requested connecting to their already open browser via CDP 
+        # (started with --remote-debugging-port=9222) to bypass security blocks.
+        browser = Browser(cdp_url="http://127.0.0.1:9222")
     except Exception as e:
         msg = f"Failed to initialize AI browser profile: {e}"
         if log_fn:

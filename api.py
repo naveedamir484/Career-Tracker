@@ -784,6 +784,75 @@ def auth_gmail_account():
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": str(e)})
 
+@app.get("/api/settings/linkedin/status")
+def get_linkedin_status():
+    from career_tracker.services import _get_db
+    import os
+    
+    db = _get_db()
+    rows = db.execute("SELECT created_at FROM events WHERE event_type = 'linkedin_auth' ORDER BY created_at DESC LIMIT 1")
+    last_auth = rows[0]["created_at"] if rows else None
+    
+    profile_path = os.path.abspath(os.path.join(os.getcwd(), "data", "ai_agent_profile"))
+    has_profile = os.path.exists(profile_path)
+    
+    if last_auth and has_profile:
+        return {"status": "connected", "last_connected": last_auth}
+    return {"status": "disconnected"}
+
+@app.post("/api/settings/linkedin/auth")
+def auth_linkedin():
+    import threading
+    def _run_browser():
+        try:
+            import os
+            import subprocess
+            profile_path = os.path.abspath(os.path.join(os.getcwd(), "data", "ai_agent_profile"))
+            os.makedirs(profile_path, exist_ok=True)
+            
+            chrome_paths = [
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+                os.path.expandvars(r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe")
+            ]
+            exec_path = None
+            for cp in chrome_paths:
+                if os.path.exists(cp):
+                    exec_path = cp
+                    break
+                    
+            if not exec_path:
+                print("Chrome not found")
+                return
+                
+            # Launch Chrome natively (bypasses Playwright's automation detection)
+            proc = subprocess.Popen([
+                exec_path,
+                f"--user-data-dir={profile_path}",
+                "--disable-infobars",
+                "--no-first-run",
+                "https://www.linkedin.com/login"
+            ])
+            
+            # Wait for user to log in and close the browser manually
+            proc.wait()
+            
+            from career_tracker.db.repositories.event_repo import EventRepository
+            EventRepository().log(
+                event_type="linkedin_auth",
+                entity_type="auth",
+                entity_id="linkedin",
+                data={"status": "success"}
+            )
+            
+        except Exception as e:
+            print(f"LinkedIn auth process failed: {e}")
+            
+    t = threading.Thread(target=_run_browser, daemon=True)
+    t.start()
+    
+    return {"status": "started", "message": "A standard Chrome window has been opened for you to log in securely. Once you log in, simply CLOSE the window to save your session!"}
+
 @app.get("/api/quota")
 def get_quota():
     from career_tracker.services import _get_db
