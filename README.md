@@ -29,58 +29,47 @@ Career Tracker is divided into three main components:
 
 ---
 
-## 🚀 Quick Start (First-Time Setup)
+## 🚀 One-Click Quick Start (Windows)
+
+We've made setup incredibly easy. If you are on Windows, you don't need to manually install dependencies or start separate servers.
 
 ### 1. Prerequisites
+- **Python 3.11+** (Make sure it's in your system PATH)
+- **Node.js 18+** (Make sure it's in your system PATH)
+- **A Google Cloud project** with Gmail API enabled (Download `credentials.json`)
+- **An OpenAI API key**
 
-- **Python 3.11+**
-- **Node.js 18+**
-- **A Google Cloud project** with Gmail API enabled (Download `credentials.json`).
-- **An OpenAI API key** (or local LLM base URL).
+### 2. Magic Boot
+Simply double-click the **`run.bat`** file in the project root!
 
-### 2. Backend Setup
+The script will automatically:
+1. Create a Python Virtual Environment (`.venv`)
+2. Install all Backend Python libraries (FastAPI, LangGraph, ChromaDB)
+3. Install all Frontend Node modules (`npm install`)
+4. Generate a default `.env` file for you
+5. Boot both the FastAPI Backend and Next.js Frontend simultaneously in your terminal.
 
-Open a terminal and navigate to the project root:
+*Note: After the first run, it will pause to ask you to fill in your `.env` file and place your `credentials.json` inside the `data/` folder.*
 
+### 3. Manual Setup (Mac / Linux)
+
+If you are not on Windows, you can manually start the application:
+
+**Terminal 1 (Backend):**
 ```bash
-# 1. Create a virtual environment
 python -m venv .venv
-
-# 2. Activate it
-# On Windows:
-.venv\Scripts\activate
-# On Mac/Linux:
 source .venv/bin/activate
-
-# 3. Install dependencies
-pip install -e ".[dev]"
-pip install fastapi uvicorn chroma-hnswlib
-
-# 4. Configure Environment
+pip install -e ".[dev]" fastapi uvicorn chroma-hnswlib
 cp .env.example .env
-# Edit .env and add your OPENAI_API_KEY. 
-# Place your downloaded `credentials.json` into the `data/` folder.
-
-# 5. Start the Backend API
 uvicorn api:app --reload --port 8000
 ```
-*(The backend will now run at `http://localhost:8000`)*
 
-### 3. Frontend Setup
-
-Open a **new** terminal window:
-
+**Terminal 2 (Frontend):**
 ```bash
-# 1. Navigate to the frontend directory
 cd frontend
-
-# 2. Install dependencies
 npm install
-
-# 3. Start the Next.js development server
 npm run dev
 ```
-*(The UI will now run at `http://localhost:3000`)*
 
 ### 4. Chrome Extension Setup
 
