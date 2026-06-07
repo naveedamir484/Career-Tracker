@@ -10,12 +10,16 @@ Career Tracker is a full-stack, AI-powered system that monitors your Gmail inbox
 
 ## ✨ Features
 
-- **📧 Automated Inbox Management** — Monitors Gmail, extracts structured data from recruiters, and queues AI-drafted replies.
-- **✅ Approvals Kanban Board** — A drag-and-drop board to manage job applications from Pending to Interviewing.
-- **🌐 LinkedIn Intelligence Extension** — A Chrome Extension that scrapes job postings from your LinkedIn feed to track active hiring trends.
+- **🧠 Omniscient AI Agent** — A background LangGraph agent that remembers everything about your career history, past emails, and job applications.
+- **📄 CV Profile Auto-Generation** — Simply dump your raw resume/CV, and the system will automatically parse and generate your unified professional profile.
+- **📧 Job Segregation & Auto-Reply** — Automatically segregates your incoming Gmail inbox to identify recruiter outreach, job matches, and rejections, and actively drafts personalized auto-replies.
+- **🚀 Agentic Job Applications** — The AI autonomously navigates and applies to jobs for you using browser automation, placing all submitted applications seamlessly into the Approvals Kanban for your review.
+- **🌐 LinkedIn Feed Collector** — A custom Chrome Extension that silently collects hiring posts as you scroll through your LinkedIn feed and dumps them into your local intelligence database.
+- **💬 Chatbot Assistant** — A conversational AI interface right in the dashboard to help you query your network, analyze emails, and assist with job hunting.
 - **📊 Skill Gap Analysis** — Automatically compares your local CV skills against the skills requested by recruiters in your inbox and LinkedIn feed.
-- **🧠 3D Memory Graph** — An interactive, WebGL-powered 3D universe that visualizes how your skills, opportunities, and recruiter connections link together.
-- **🤖 Private & Local** — SQLite (relational data) + ChromaDB (semantic memory vector store).
+- **🌌 3D Memory Graph** — An interactive, WebGL-powered 3D universe that visualizes how your skills, opportunities, and recruiter connections link together.
+- **✅ Approvals Kanban Board** — A drag-and-drop board to manage job applications from Pending to Interviewing.
+- **🤖 Private & Local** — SQLite (relational data) + ChromaDB (semantic memory vector store). No data ever leaves your machine.
 
 ---
 
