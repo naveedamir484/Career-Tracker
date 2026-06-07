@@ -19,6 +19,22 @@ Career Tracker is a full-stack, AI-powered system that monitors your Gmail inbox
 
 ---
 
+## 📸 Screenshots
+
+| Main Dashboard | Settings & Configuration |
+|:---:|:---:|
+| ![Dashboard](images/dashboard.png) | ![Settings](images/setting.png) |
+
+| Inbox Management | Email Preview Modal |
+|:---:|:---:|
+| ![Inbox](images/inbox.png) | ![Inbox Preview](images/inbox_prev.png) |
+
+| Approvals Kanban | LinkedIn Intelligence |
+|:---:|:---:|
+| ![Approvals](images/approval.png) | ![Intel](images/intel.png) |
+
+---
+
 ## 🏗️ Architecture
 
 Career Tracker is divided into three main components:
